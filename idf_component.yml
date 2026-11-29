@@ -1,0 +1,13 @@
+version: "0.1.0"
+description: "Containers that report allocation failure instead of throwing bad_alloc"
+license: "MIT"
+files:
+  exclude:
+    - ".clang-format"
+    - ".codespellrc"
+    - ".editorconfig"
+    - ".gitignore"
+    - "library.json"
+    - "library.properties"
+    - ".pre-commit-config.yaml"
+    - "pre-commit.requirements.txt"

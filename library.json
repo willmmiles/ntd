@@ -1,0 +1,23 @@
+{
+  "name": "ntd",
+  "version": "0.1.0",
+  "description": "Containers that report allocation failure instead of throwing bad_alloc",
+  "keywords": "nothrow,noexcept,container,oom",
+  "authors": {
+    "name": "Will Miles",
+    "maintainer": true
+  },
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": "ntd.h",
+  "export": {
+    "include": [
+      "src",
+      "library.json",
+      "library.properties",
+      "LICENSE",
+      "README.md"
+    ]
+  }
+}
