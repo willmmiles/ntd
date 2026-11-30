@@ -38,6 +38,8 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 
 **`ntd/config.h`** resolves all platform-specific configuration into `NTD_` macros, such as `NTD_HEAP_ALIGN`, `NTD_ASSERT` and the default for `max_stack_alloc`. Each has a default for each platform. Users override them for the whole build, as [CONTRIBUTING.md](../CONTRIBUTING.md) describes. ESP-IDF builds take them from a `Kconfig`.
 
+`ntd/config.h` also detects Arduino. Integration with Arduino types, such as treating `String` as trivially relocatable and letting `vector` adopt a `String`'s buffer, is built only when Arduino is available, so ntd has no dependency on it.
+
 **Test harness and CI.** Host-side tests, built with CMake, are part of item 1; see [CONTRIBUTING.md](../CONTRIBUTING.md#testing). CI also runs:
 
 - the host tests under AddressSanitizer and UndefinedBehaviorSanitizer, with libstdc++, because `make_shared_nothrow` does not build with libc++;

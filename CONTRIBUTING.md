@@ -15,9 +15,9 @@ These are rules, not guidelines. A change that breaks one needs the rule changed
 - **Code builds with and without exceptions.** ntd exists for `-fno-exceptions` targets, so the library contains no `try`, `catch` or `throw`. Rollback after an element throws uses RAII guards, which work in both modes.
 - **No more thread safe than the standard library.** No container is safe to use from an interrupt handler unless its documentation says so.
 - **Platform configuration lives in `ntd/config.h`.** It resolves everything platform specific into `NTD_` macros. Other headers use those macros, never platform macros directly.
-- **Configuration that changes a layout or a type is a template parameter.** A macro may supply its default, as `max_stack_alloc` does for `temporary_buffer`, so translation units that disagree name different types rather than silently mixing. Such macros are also folded into the name of the inline namespace, so a mismatch fails to link.
+- **Configuration that changes a layout or a type is a template parameter.** A macro may supply its default, as `max_stack_alloc` does for `temporary_buffer`, so translation units that disagree name different types and fail to link rather than silently mixing. Configuration stays out of namespace names, which appear in every error message.
 - **Users override configuration for the whole build**, never with a `#define` before an include: through Kconfig on ESP-IDF, `build_flags` on PlatformIO, and the compile definitions of the `ntd::ntd` target in CMake. The Arduino IDE has no such mechanism, so the defaults must suit it.
-- **Everything is in a versioned inline namespace**, so two libraries built against different versions of ntd fail to link rather than silently mixing.
+- **Everything is in a versioned inline namespace**, so two libraries built against different versions of ntd fail to link rather than silently mixing. The namespace name carries the version and nothing else.
 - **C++11, GCC 8 or later, libstdc++.** arduino-esp32 2.x and LibreTiny default to `gnu++11`, and ntd builds there unmodified.
 - **Header-only.** Arduino finds a library only by a header in the root of `src/`, so `src/ntd.h` stays there and users include it first. Other headers go under `src/ntd/`. Each header adds dependency checks to every build of every user, so a new one must earn its place.
 
@@ -27,6 +27,7 @@ Every part ships with host-side tests, built with CMake. They are the main devel
 
 - Tests check behavior through the public API, following the requirements the C++ standard places on the corresponding standard type.
 - Element types that throw on their nth operation check the exception-safety guarantees. An allocator that fails its nth allocation, run for every n, checks that a failure leaves the container unchanged.
+- Properties that depend on a platform's own types, such as Arduino's `String` being trivially relocatable, are checked by device-side tests on each Arduino core.
 - Tests may use `try` and `catch`. The library itself may not.
 
 ## Packaging

@@ -19,7 +19,7 @@ An allocator may also provide `reallocate`:
 void *reallocate(void *p, size_t old_bytes, size_t new_bytes, size_t align);  // nullptr on failure, p untouched
 ```
 
-Containers detect it at compile time and use it only for element types where `ntd::is_trivially_relocatable<T>` holds, because it may move the block by copying bytes. The trait defaults to `std::is_trivially_copyable<T>`. Users specialize it for types that can be moved by copying their bytes but are not trivially copyable, which in practice includes Arduino's `String`, `std::unique_ptr` and `std::shared_ptr`. `realloc` and `heap_caps_realloc` can often grow a block where it is, which saves both the copy and holding two blocks at once.
+Containers detect it at compile time and use it only for element types where `ntd::is_trivially_relocatable<T>` holds, because it may move the block by copying bytes. The trait defaults to `std::is_trivially_copyable<T>`. ntd specializes it for types known to be safe to move by copying their bytes: `std::unique_ptr` with the default deleter, `std::shared_ptr` and `std::weak_ptr` in libstdc++, and Arduino's `String` when Arduino is available. Not every standard type qualifies: libstdc++'s `std::string` and `std::list` point into themselves. Each specialization has a test that checks the type survives being moved by copying its bytes. Users specialize the trait for their own types. `realloc` and `heap_caps_realloc` can often grow a block where it is, which saves both the copy and holding two blocks at once.
 
 ## Alignment
 
