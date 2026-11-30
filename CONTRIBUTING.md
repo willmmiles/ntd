@@ -2,9 +2,13 @@
 
 ## Design rules
 
-These are rules, not guidelines. A change that breaks one needs the rule changed first.
+These are rules, not guidelines. A change that breaks one needs the rule changed first. They apply to all of ntd; the design of each part is in [docs/](docs/).
 
-- **Allocation failure is reported, never thrown.** No ntd operation throws `std::bad_alloc`. An operation that allocates reports failure through its return value.
+- **ntd throws no exceptions of its own.** Where a standard container would throw `std::bad_alloc`, `std::length_error` or `std::out_of_range`, ntd reports the failure instead.
+- **Fallible operations return `ntd::expected`.** See [docs/expected.md](docs/expected.md).
+- **Failed construction leaves an object the caller can check.** A container that cannot allocate is constructed empty. Other types provide a check that suits the type, such as `valid()`.
+- **Containers that allocate are not copy constructible.** A copy is made explicitly from a range, so its failure can be checked.
+- **Containers take an ntd allocator, not a standard one.** See [docs/allocators.md](docs/allocators.md).
 - **Exceptions are otherwise untouched.** ntd is exactly as exception-ful as its element types, no more and no less. An exception from element code (a constructor, an assignment, a comparison) reaches the caller as it would from the standard container. Containers stay exception safe when that happens, with the same guarantee as their standard counterpart.
 - **No `noexcept` specifiers.** ntd does not use `noexcept`, conditional or otherwise. Exception specifications are the element types' business.
 - **Code builds with and without exceptions.** ntd exists for `-fno-exceptions` targets, so it contains no `try`, `catch` or `throw`. Rollback after an element throws uses RAII guards, which work in both modes.
