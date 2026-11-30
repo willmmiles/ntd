@@ -5,16 +5,29 @@
 These are rules, not guidelines. A change that breaks one needs the rule changed first. They apply to all of ntd; the design of each part is in [docs/](docs/).
 
 - **ntd throws no exceptions of its own.** Where a standard container would throw `std::bad_alloc`, `std::length_error` or `std::out_of_range`, ntd reports the failure instead.
-- **Fallible operations return `ntd::expected`.** See [docs/expected.md](docs/expected.md).
-- **Failed construction leaves an object the caller can check.** A container that cannot allocate is constructed empty. Other types provide a check that suits the type, such as `valid()`.
+- **ntd extends the standard API but does not reduce it.** A type with a standard counterpart offers every operation the counterpart does, under the same name, except where these rules forbid one, such as a copy constructor or a throwing accessor. It may add operations, such as `push_back` on `forward_list`. Operations that can fail return a different type than their standard counterparts.
+- **Fallible operations return `ntd::expected`**, or a nullable handle, such as a `shared_ptr`, where null has no other meaning. See [docs/expected.md](docs/expected.md).
+- **Failed construction leaves an object the caller can check.** A container that cannot allocate is constructed empty. Other types provide a check that suits the type, such as `valid()`. Every constructor that allocates says so in its documentation.
 - **Containers that allocate are not copy constructible.** A copy is made explicitly from a range, so its failure can be checked.
 - **Containers take an ntd allocator, not a standard one.** See [docs/allocators.md](docs/allocators.md).
 - **Exceptions are otherwise untouched.** ntd is exactly as exception-ful as its element types, no more and no less. An exception from element code (a constructor, an assignment, a comparison) reaches the caller as it would from the standard container. Containers stay exception safe when that happens, with the same guarantee as their standard counterpart.
-- **No `noexcept` specifiers.** ntd does not use `noexcept`, conditional or otherwise. Exception specifications are the element types' business.
-- **Code builds with and without exceptions.** ntd exists for `-fno-exceptions` targets, so it contains no `try`, `catch` or `throw`. Rollback after an element throws uses RAII guards, which work in both modes.
-- **Platform configuration lives in `ntd/config.h`.** It resolves everything platform specific into `NTD_` macros, each overridable by the user. Other headers use those macros, never platform macros directly.
-- **C++11.** arduino-esp32 2.x and LibreTiny default to `gnu++11`, and ntd builds there unmodified.
+- **`noexcept` matches the standard library.** A member is `noexcept`, conditionally or not, exactly where its standard counterpart is. A type with no standard counterpart follows the nearest one.
+- **Code builds with and without exceptions.** ntd exists for `-fno-exceptions` targets, so the library contains no `try`, `catch` or `throw`. Rollback after an element throws uses RAII guards, which work in both modes.
+- **No more thread safe than the standard library.** No container is safe to use from an interrupt handler unless its documentation says so.
+- **Platform configuration lives in `ntd/config.h`.** It resolves everything platform specific into `NTD_` macros. Other headers use those macros, never platform macros directly.
+- **Configuration that changes a layout or a type is a template parameter.** A macro may supply its default, as `max_stack_alloc` does for `temporary_buffer`, so translation units that disagree name different types rather than silently mixing. Such macros are also folded into the name of the inline namespace, so a mismatch fails to link.
+- **Users override configuration for the whole build**, never with a `#define` before an include: through Kconfig on ESP-IDF, `build_flags` on PlatformIO, and the compile definitions of the `ntd::ntd` target in CMake. The Arduino IDE has no such mechanism, so the defaults must suit it.
+- **Everything is in a versioned inline namespace**, so two libraries built against different versions of ntd fail to link rather than silently mixing.
+- **C++11, GCC 8 or later, libstdc++.** arduino-esp32 2.x and LibreTiny default to `gnu++11`, and ntd builds there unmodified.
 - **Header-only.** Arduino finds a library only by a header in the root of `src/`, so `src/ntd.h` stays there and users include it first. Other headers go under `src/ntd/`. Each header adds dependency checks to every build of every user, so a new one must earn its place.
+
+## Testing
+
+Every part ships with host-side tests, built with CMake. They are the main development loop, because building and flashing a board is slow.
+
+- Tests check behavior through the public API, following the requirements the C++ standard places on the corresponding standard type.
+- Element types that throw on their nth operation check the exception-safety guarantees. An allocator that fails its nth allocation, run for every n, checks that a failure leaves the container unchanged.
+- Tests may use `try` and `catch`. The library itself may not.
 
 ## Packaging
 

@@ -19,22 +19,28 @@ An allocator may also provide `reallocate`:
 void *reallocate(void *p, size_t old_bytes, size_t new_bytes, size_t align);  // nullptr on failure, p untouched
 ```
 
-Containers detect it at compile time and use it only for trivially copyable element types, because it may move the block by copying bytes. `realloc` and `heap_caps_realloc` can often grow a block where it is, which saves both the copy and holding two blocks at once.
+Containers detect it at compile time and use it only for element types where `ntd::is_trivially_relocatable<T>` holds, because it may move the block by copying bytes. The trait defaults to `std::is_trivially_copyable<T>`. Users specialize it for types that can be moved by copying their bytes but are not trivially copyable, which in practice includes Arduino's `String`, `std::unique_ptr` and `std::shared_ptr`. `realloc` and `heap_caps_realloc` can often grow a block where it is, which saves both the copy and holding two blocks at once.
 
-## `ntd::new_allocator`
+## Alignment
 
-The default. It allocates with `new (std::nothrow)`. The aligned `operator new` is C++17, so it accepts alignments up to `alignof(std::max_align_t)` and rejects larger ones at compile time.
+`NTD_HEAP_ALIGN`, from `ntd/config.h`, is the alignment the platform's heap actually provides. The general-purpose allocators below accept alignments up to it and reject larger ones at compile time. An element type that needs more, such as a DSP or DMA buffer, uses an allocator written for that purpose.
 
 ## `ntd::malloc_allocator`
 
-Allocates with `malloc`, and provides `reallocate` through `realloc`. It is opt in: containers use it only when it is named.
+The default. It allocates with `malloc` and provides `reallocate` through `realloc`.
+
+## `ntd::new_allocator`
+
+Allocates with `new (std::nothrow)`. It is opt in: containers use it only when it is named. It has no `reallocate`.
 
 ## `ntd::esp::caps_allocator<Caps...>`
 
 Allocates from Espressif's capability-based heap, as an example and for real use, such as placing buffers in PSRAM. Each template argument is a capability mask; with more than one, they are tried in order, as `heap_caps_malloc_prefer` tries its arguments:
 
 ```cpp
-using psram_first = ntd::esp::caps_allocator<MALLOC_CAP_SPIRAM, MALLOC_CAP_INTERNAL>;
+using psram_first = ntd::esp::caps_allocator<MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT>;
 ```
 
-The ESP-IDF heap allocates in 32-bit words, which meets the strongest alignment its targets require, so this allocator can ignore `align` and call `heap_caps_malloc` or `heap_caps_malloc_prefer` directly. It lives in `src/ntd/esp/`, which `ntd.h` does not include, because only ESP-IDF-based targets have `esp_heap_caps.h`.
+Each mask includes `MALLOC_CAP_8BIT` unless the caller only ever accesses the memory in 32-bit words: on the original ESP32, some internal RAM faults on byte access.
+
+The ESP-IDF heap allocates in 32-bit words, which is its `NTD_HEAP_ALIGN`, so this allocator calls `heap_caps_malloc` or `heap_caps_malloc_prefer` directly. It lives in `src/ntd/esp/`, which `ntd.h` does not include, because only ESP-IDF-based targets have `esp_heap_caps.h`.
