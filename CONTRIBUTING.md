@@ -12,6 +12,7 @@ These are rules, not guidelines. A change that breaks one needs the rule changed
 - **Exceptions are otherwise untouched.** ntd is exactly as exception-ful as its element types, no more and no less. An exception from element code (a constructor, an assignment, a comparison) reaches the caller as it would from the standard container. Containers stay exception safe when that happens, with the same guarantee as their standard counterpart.
 - **No `noexcept` specifiers.** ntd does not use `noexcept`, conditional or otherwise. Exception specifications are the element types' business.
 - **Code builds with and without exceptions.** ntd exists for `-fno-exceptions` targets, so it contains no `try`, `catch` or `throw`. Rollback after an element throws uses RAII guards, which work in both modes.
+- **Platform configuration lives in `ntd/config.h`.** It resolves everything platform specific into `NTD_` macros, each overridable by the user. Other headers use those macros, never platform macros directly.
 - **C++11.** arduino-esp32 2.x and LibreTiny default to `gnu++11`, and ntd builds there unmodified.
 - **Header-only.** Arduino finds a library only by a header in the root of `src/`, so `src/ntd.h` stays there and users include it first. Other headers go under `src/ntd/`. Each header adds dependency checks to every build of every user, so a new one must earn its place.
 

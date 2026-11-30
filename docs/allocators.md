@@ -13,9 +13,21 @@ struct some_allocator {
 
 A stateless allocator adds no bytes to the container that holds it.
 
+An allocator may also provide `reallocate`:
+
+```cpp
+void *reallocate(void *p, size_t old_bytes, size_t new_bytes, size_t align);  // nullptr on failure, p untouched
+```
+
+Containers detect it at compile time and use it only for trivially copyable element types, because it may move the block by copying bytes. `realloc` and `heap_caps_realloc` can often grow a block where it is, which saves both the copy and holding two blocks at once.
+
 ## `ntd::new_allocator`
 
 The default. It allocates with `new (std::nothrow)`. The aligned `operator new` is C++17, so it accepts alignments up to `alignof(std::max_align_t)` and rejects larger ones at compile time.
+
+## `ntd::malloc_allocator`
+
+Allocates with `malloc`, and provides `reallocate` through `realloc`. It is opt in: containers use it only when it is named.
 
 ## `ntd::esp::caps_allocator<Caps...>`
 
