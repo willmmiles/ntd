@@ -40,9 +40,10 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 
 `ntd/config.h` also detects Arduino. Integration with Arduino types, such as treating `String` as trivially relocatable and letting `vector` adopt a `String`'s buffer, is built only when Arduino is available, so ntd has no dependency on it.
 
-**Test harness and CI.** Host-side tests, built with CMake, are part of item 1; see [CONTRIBUTING.md](../CONTRIBUTING.md#testing). CI also runs:
+**Test harness and CI.** The Unity suites under `pio test` are part of item 1; see [CONTRIBUTING.md](../CONTRIBUTING.md#testing). The host runs use libstdc++, because `make_shared_nothrow` does not build with libc++. CI also runs:
 
-- the host tests under AddressSanitizer and UndefinedBehaviorSanitizer, with libstdc++, because `make_shared_nothrow` does not build with libc++;
+- the host suites, in all three host environments;
+- a build of a CMake project that consumes `ntd::ntd`, to keep the CMake packaging working;
 - compile-only builds with each supported toolchain, with and without exceptions: xtensa-lx106 GCC 10 (ESP8266), xtensa-esp32 GCC 8 (arduino-esp32 2.x), GCC 14 (arduino-esp32 3.x), RISC-V, and LibreTiny's ARM;
 - a flash and RAM comparison against the standard types, using ESPAsyncWebServerBench. It also checks that the RAII rollback guards compile to nothing under `-fno-exceptions`.
 

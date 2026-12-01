@@ -11,3 +11,5 @@ files:
     - "library.properties"
     - ".pre-commit-config.yaml"
     - "pre-commit.requirements.txt"
+    - "platformio.ini"
+    - "test/**/*"

@@ -23,12 +23,22 @@ These are rules, not guidelines. A change that breaks one needs the rule changed
 
 ## Testing
 
-Every part ships with host-side tests, built with CMake. They are the main development loop, because building and flashing a board is slow.
+Every part ships with tests, written for Unity and run with `pio test`. The same tests run on the host and on boards:
 
+```sh
+pio test -e native -e native-noexceptions -e native-asan   # host
+pio test -e esp32                                          # arduino-esp32 3.x
+pio test -e esp32-arduino2                                 # arduino-esp32 2.x
+pio test -e esp8266
+```
+
+The host runs are the main development loop, because building and flashing a board is slow. They build with `-std=gnu++11`, with and without exceptions, and under AddressSanitizer and UndefinedBehaviorSanitizer.
+
+- Each suite is a folder, `test/test_<part>/`. Unity runs only what `RUN_TEST` lists, so the pre-commit hook `test/check_registration.py` fails if a test is never run.
 - Tests check behavior through the public API, following the requirements the C++ standard places on the corresponding standard type.
 - Element types that throw on their nth operation check the exception-safety guarantees. An allocator that fails its nth allocation, run for every n, checks that a failure leaves the container unchanged.
 - Properties that depend on a platform's own types, such as Arduino's `String` being trivially relocatable, are checked by device-side tests on each Arduino core.
-- Tests may use `try` and `catch`. The library itself may not.
+- Tests may use `try` and `catch`, in builds with exceptions. The library itself may not.
 
 ## Packaging
 
@@ -43,7 +53,7 @@ ntd builds four ways, each with its own file:
 
 The version appears in all four files. A release updates them together.
 
-If you add a `platformio.ini` to this repository, depend on the library with `lib_deps = symlink://.` rather than `lib_dir = .`. Keep arduino-esp32 2.x and 3.x environments in separate `pio run` invocations, because their platforms overwrite each other's shared packages.
+`platformio.ini` exists for the tests. They reach ntd with `-I src`, not as a library dependency: `lib_deps = symlink://.` would root the library at the repository, where it claims `.pio/libdeps` and hides Unity from the build. Run arduino-esp32 2.x and 3.x environments in separate `pio` invocations, because their platforms overwrite each other's shared packages.
 
 ## Workflow
 
