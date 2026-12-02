@@ -19,6 +19,7 @@ These are rules, not guidelines. A change that breaks one needs the rule changed
 - **Users override configuration for the whole build**, never with a `#define` before an include: through Kconfig on ESP-IDF, `build_flags` on PlatformIO, and the compile definitions of the `ntd::ntd` target in CMake. The Arduino IDE has no such mechanism, so the defaults must suit it.
 - **Everything is in a versioned inline namespace**, so two libraries built against different versions of ntd fail to link rather than silently mixing. The namespace name carries the version and nothing else.
 - **C++11, GCC 8 or later, libstdc++.** arduino-esp32 2.x and LibreTiny default to `gnu++11`, and ntd builds there unmodified.
+- **Code is written for the latest standard and adapted down.** It follows best practice for later standards, with shims, or features disabled, where an older standard cannot support them. One implementation may serve every standard when the differences are only syntax. Where a feature affects what the code can do or how fast it runs, such as `constexpr`, each standard gets the best it supports, with separate implementations if necessary.
 - **Header-only.** Arduino finds a library only by a header in the root of `src/`, so `src/ntd.h` stays there and users include it first. Other headers go under `src/ntd/`. Each header adds dependency checks to every build of every user, so a new one must earn its place.
 
 ## Testing
@@ -26,13 +27,13 @@ These are rules, not guidelines. A change that breaks one needs the rule changed
 Every part ships with tests, written for Unity and run with `pio test`. The same tests run on the host and on boards:
 
 ```sh
-pio test -e native -e native-noexceptions -e native-asan   # host
+pio test -e native -e native-noexceptions -e native-asan -e native-cxx20   # host
 pio test -e esp32                                          # arduino-esp32 3.x
 pio test -e esp32-arduino2                                 # arduino-esp32 2.x
 pio test -e esp8266
 ```
 
-The host runs are the main development loop, because building and flashing a board is slow. They build with `-std=gnu++11`, with and without exceptions, and under AddressSanitizer and UndefinedBehaviorSanitizer.
+The host runs are the main development loop, because building and flashing a board is slow. They build with `-std=gnu++11`, with and without exceptions, and under AddressSanitizer and UndefinedBehaviorSanitizer. `native-cxx20` builds with `-std=gnu++20`, where `constexpr` reaches furthest, and also runs in constant evaluation the tests that can run there.
 
 - Each suite is a folder, `test/test_<part>/`. Unity runs only what `RUN_TEST` lists, so the pre-commit hook `test/check_registration.py` fails if a test is never run.
 - Tests check behavior through the public API, following the requirements the C++ standard places on the corresponding standard type.

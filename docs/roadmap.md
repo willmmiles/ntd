@@ -91,7 +91,6 @@ ESPAsyncWebServer's message queues, which check `size()` on every send, are boun
 
 ## Open questions
 
-- **`expected<T &, E>`** encodes the error in the pointer or stores it beside the pointer; see [expected.md](expected.md).
 - **Ring FIFO storage and index arithmetic**; see above.
 - **The value of `max_stack_alloc`.**
 - **The design of `function`.**
