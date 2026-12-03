@@ -4,3 +4,4 @@
 #pragma once
 
 #include "ntd/expected.h"
+#include "ntd/memory.h"

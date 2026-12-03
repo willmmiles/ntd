@@ -21,7 +21,7 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 | --- | --- | --- | --- |
 | 1 | `ntd/config.h`, test harness, CI | new | — |
 | 2 | `expected`, `errc` | new; see [expected.md](expected.md) | — |
-| 3 | `make_shared_nothrow` | AsyncTCP, `src/AsyncTCP.cpp` | `std::make_shared` in ESPAsyncWebServer (9 sites) |
+| 3 | `make_shared_nothrow` | AsyncTCP, `src/AsyncTCP.cpp`; see [memory.md](memory.md) | `std::make_shared` in ESPAsyncWebServer (9 sites) |
 | 3 | `make_unique_nothrow`, for `T` and `T[]` | new | `unique_ptr<T[]>(new (std::nothrow) ...)` in ESPAsyncWebServer (7 sites) |
 | 4 | `intrusive_forward_list`, `intrusive_list` | AsyncTCP's `ready_fifo` and `SimpleIntrusiveList` | both of those |
 | 5 | `malloc_allocator`, `new_allocator`, `esp::caps_allocator` | new; see [allocators.md](allocators.md) | PSRAM preference in ESPAsyncWebServerWLED's `DynamicBuffer` |
@@ -47,7 +47,7 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 - compile-only builds with each supported toolchain, with and without exceptions: xtensa-lx106 GCC 10 (ESP8266), xtensa-esp32 GCC 8 (arduino-esp32 2.x), GCC 14 (arduino-esp32 3.x), RISC-V, and LibreTiny's ARM;
 - a flash and RAM comparison against the standard types, using ESPAsyncWebServerBench. It also checks that the RAII rollback guards compile to nothing under `-fno-exceptions`.
 
-**`make_shared_nothrow`** builds the control block and object in one allocation, like `make_shared`, by preallocating the storage and handing it to `std::allocate_shared`. It names libstdc++'s internal control-block type and does not build with libc++; a `static_assert` catches a change in that type at compile time. Support for libc++ is deferred. A variant that takes an ntd allocator would let shared buffers live in PSRAM. It returns a null `shared_ptr` on failure, and `make_unique_nothrow` a null `unique_ptr`.
+**`make_shared_nothrow`** and **`make_unique_nothrow`** return a null `shared_ptr` or `unique_ptr` on failure; see [memory.md](memory.md).
 
 **Intrusive lists** do not own their elements. They keep `ready_fifo`'s convention that an element's link points to itself while the element is on no list, which makes "is it listed?" O(1) without a flag. `SimpleIntrusiveList` owns its elements and deletes them on `clear()`; callers that need that keep their own cleanup. AsyncTCP's `pbuf_ring` is specific to lwIP and stays in AsyncTCP.
 
