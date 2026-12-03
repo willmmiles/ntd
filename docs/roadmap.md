@@ -22,7 +22,7 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 | 1 | `ntd/config.h`, test harness, CI | new | — |
 | 2 | `expected`, `errc` | new; see [expected.md](expected.md) | — |
 | 3 | `make_shared_nothrow` | AsyncTCP, `src/AsyncTCP.cpp`; see [memory.md](memory.md) | `std::make_shared` in ESPAsyncWebServer (9 sites) |
-| 3 | `make_unique_nothrow`, for `T` and `T[]` | new | `unique_ptr<T[]>(new (std::nothrow) ...)` in ESPAsyncWebServer (7 sites) |
+| 3 | `make_unique_nothrow`, `make_unique_for_overwrite_nothrow`, for `T` and `T[]` | new; see [memory.md](memory.md) | `unique_ptr<T[]>(new (std::nothrow) ...)` in ESPAsyncWebServer (7 sites) |
 | 4 | `intrusive_forward_list`, `intrusive_list` | AsyncTCP's `ready_fifo` and `SimpleIntrusiveList` | both of those |
 | 5 | `malloc_allocator`, `new_allocator`, `esp::caps_allocator` | new; see [allocators.md](allocators.md) | PSRAM preference in ESPAsyncWebServerWLED's `DynamicBuffer` |
 | 6 | `vector` | new | `std::vector` in ESPAsyncWebServer (14) and async-mqtt-client (12); `DynamicBuffer` |

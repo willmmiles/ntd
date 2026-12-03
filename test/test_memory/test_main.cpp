@@ -4,6 +4,8 @@
 #include <unity.h>
 
 void run_make_shared_nothrow_tests();
+void run_make_unique_tests();
+void run_ntd_make_unique_tests();
 
 void setUp() {}
 void tearDown() {}
@@ -11,6 +13,8 @@ void tearDown() {}
 static int run_tests() {
   UNITY_BEGIN();
   run_make_shared_nothrow_tests();
+  run_make_unique_tests();
+  run_ntd_make_unique_tests();
   return UNITY_END();
 }
 

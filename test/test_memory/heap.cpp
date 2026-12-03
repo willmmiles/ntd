@@ -3,7 +3,9 @@
 
 #include "heap.h"
 
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 
 namespace heap {
@@ -33,10 +35,13 @@ void fail(bool on) {
 #if HEAP_REPLACED
 
 static void *allocate(std::size_t size, bool array) {
-  if (failing) {
+  if (failing || size > PTRDIFF_MAX) {
     return nullptr;
   }
   void *p = std::malloc(size ? size : 1);
+  if (p) {
+    std::memset(p, pattern, size);
+  }
   if (p && watching) {
     ++(array ? counts.array_allocations : counts.allocations);
     ++counts.live;

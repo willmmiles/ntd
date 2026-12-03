@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2026 Will Miles
 
-// Observes and fails allocations made through the global operator new, by replacing it.
+// Observes and fails allocations made through the global operator new, by replacing it.  It
+// refuses sizes over PTRDIFF_MAX, which no allocator can satisfy.
 
 #pragma once
 
@@ -27,6 +28,9 @@ struct stats {
 void watch();
 const stats &seen();
 void stop();
+
+// Fills every new block, so tests can tell whether it was initialized.
+constexpr unsigned char pattern = 0xDE;
 
 // While set, every allocation fails.
 void fail(bool on);

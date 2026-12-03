@@ -8,6 +8,7 @@
 #include "config.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -75,7 +76,51 @@ template<class U, class T> struct prealloc_alloc {
   }
 };
 
+// Selects the make_unique overload for T, U[] or U[N].
+template<class T> struct unique_if {
+  using single = std::unique_ptr<T>;
+};
+template<class T> struct unique_if<T[]> {
+  using array = std::unique_ptr<T[]>;
+};
+template<class T, std::size_t N> struct unique_if<T[N]> {
+  using bounded = void;
+};
+
+// Whether new U[n] can be attempted.  For a larger n, GCC throws std::bad_array_new_length even from
+// new (std::nothrow), for some U.  The bound leaves room for the array cookie, and no allocation
+// near it can succeed.
+template<class U> constexpr bool array_new_fits(std::size_t n) {
+  return n < (PTRDIFF_MAX - alignof(U) - sizeof(std::size_t)) / sizeof(U);
+}
+
 }  // namespace detail
+
+// std::make_unique and std::make_unique_for_overwrite, returning a null unique_ptr if the
+// allocation fails.  They allocate with new (std::nothrow), so a class-specific operator new must
+// have a nothrow form.  constexpr in every standard; usable in constant evaluation from C++23,
+// where the compiler allows new (std::nothrow) there.
+template<class T, class... Args> NTD_NODISCARD constexpr typename detail::unique_if<T>::single make_unique_nothrow(Args &&...args) {
+  return std::unique_ptr<T>(new (std::nothrow) T(std::forward<Args>(args)...));
+}
+
+template<class T> NTD_NODISCARD NTD_CONSTEXPR_ARRAY_NEW typename detail::unique_if<T>::array make_unique_nothrow(std::size_t n) {
+  using U = typename std::remove_extent<T>::type;
+  return detail::array_new_fits<U>(n) ? std::unique_ptr<T>(new (std::nothrow) U[n]()) : nullptr;
+}
+
+template<class T, class... Args> typename detail::unique_if<T>::bounded make_unique_nothrow(Args &&...) = delete;
+
+template<class T> NTD_NODISCARD constexpr typename detail::unique_if<T>::single make_unique_for_overwrite_nothrow() {
+  return std::unique_ptr<T>(new (std::nothrow) T);
+}
+
+template<class T> NTD_NODISCARD NTD_CONSTEXPR_ARRAY_NEW typename detail::unique_if<T>::array make_unique_for_overwrite_nothrow(std::size_t n) {
+  using U = typename std::remove_extent<T>::type;
+  return detail::array_new_fits<U>(n) ? std::unique_ptr<T>(new (std::nothrow) U[n]) : nullptr;
+}
+
+template<class T, class... Args> typename detail::unique_if<T>::bounded make_unique_for_overwrite_nothrow(Args &&...) = delete;
 
 // std::make_shared, returning a null shared_ptr if the allocation fails.  Like make_shared, it
 // makes one allocation for the control block and the object.

@@ -71,3 +71,11 @@ inline void assert_failed(const char *expr, const char *file, int line, const ch
 #define NTD_CONSTEXPR20
 #define NTD_HAS_CONSTEXPR20 0
 #endif
+
+// constexpr on a function holding a nothrow array new.  GCC 10 in C++20 crashes on it when the
+// element is a class type; GCC 8 and 14 do not.
+#if !defined(__clang__) && defined(__GNUC__) && __GNUC__ < 11 && __cplusplus > 201703L
+#define NTD_CONSTEXPR_ARRAY_NEW
+#else
+#define NTD_CONSTEXPR_ARRAY_NEW constexpr
+#endif
