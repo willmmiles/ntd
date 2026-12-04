@@ -4,4 +4,5 @@
 #pragma once
 
 #include "ntd/expected.h"
+#include "ntd/intrusive_list.h"
 #include "ntd/memory.h"

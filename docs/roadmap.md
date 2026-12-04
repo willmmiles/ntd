@@ -49,17 +49,7 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 
 **`make_shared_nothrow`** and **`make_unique_nothrow`** return a null `shared_ptr` or `unique_ptr` on failure; see [memory.md](memory.md).
 
-**Intrusive lists** do not own their elements. They keep `ready_fifo`'s convention that an element's link points to itself while the element is on no list, which makes "is it listed?" O(1) without a flag. `SimpleIntrusiveList` owns its elements and deletes them on `clear()`; callers that need that keep their own cleanup. AsyncTCP's `pbuf_ring` is specific to lwIP and stays in AsyncTCP.
-
-- `intrusive_forward_list` is singly linked and holds a tail pointer, for `push_back`. Its iterators are plain element pointers. `erase` at an iterator is O(n), and `erase_after` is O(1), from `before_begin()` as in `std::forward_list`. It keeps no size counter; `size()` walks the chain.
-- `intrusive_list` is doubly linked, for callers that erase out of order. It keeps a size counter.
-
-Two hazards shape the design:
-
-- **Taking the link member as a template parameter**, `&T::next`, fails when `T` is only forward declared. A hook type, as in Boost.Intrusive, avoids that, with the hook found inside member function bodies.
-- **Copying an element copies its link**, so a copy of a listed element claims to be listed. The hook's copy constructor and copy assignment reset it to unlinked, and its destructor asserts that it is unlinked.
-
-A list's tail pointer can point into the list object itself, so the lists have hand-written moves that fix it up.
+**Intrusive lists** do not own their elements; see [lists.md](lists.md). `SimpleIntrusiveList` owns its elements and deletes them on `clear()`; callers that need that use `clear_and_dispose()`. AsyncTCP's `pbuf_ring` is specific to lwIP and stays in AsyncTCP.
 
 **`malloc_allocator`** is the default allocator, because it provides `reallocate`; whether that stays the default can be revisited.
 
