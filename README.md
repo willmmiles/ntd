@@ -40,38 +40,39 @@ std::shared_ptr<int> safe_shared(int val) noexcept {
 }
 ```
 
-### Job queue
+### Ready list
 
-With any `std` container, a failure to allocate an element will result in an exception.  An `ntd::intrusive_list` queue can fail only at allocation, prior to queueing.  Queueing, canceling and draining cannot fail because the queue links jobs through a hook already inside each element.
+An `ntd::intrusive_list` links objects that already exist, through a hook inside each one, so no operation on it can fail.  Here a fixed pool owns the connections, and a ready list schedules the ones with work to do.
 
 ```cpp
 #include <ntd.h>
 
-struct job : ntd::list_hook<> {
-  int id;
-  explicit job(int i) : id(i) {}
+struct connection : ntd::list_hook<> {
+  int fd = -1;
 };
 
-ntd::intrusive_list<job> queue;  // constant initialized: safe to use from any constructor
+connection pool[8];
+ntd::intrusive_list<connection> ready;  // declared after the pool, so destroyed before it
 
-job *submit(int id) {
-  auto j = ntd::make_unique_nothrow<job>(id);
-  if (!j) {
-    return nullptr;  // out of memory: the caller decides what to do
+void on_data(connection &c) {
+  if (!c.is_linked()) {
+    ready.push_back(c);  // queued once, however often it is signaled
   }
-  queue.push_back(*j);  // links the job; allocates nothing
-  return j.release();   // the queue now holds it
 }
 
-void cancel(job *j) {
-  queue.erase_and_dispose(queue.iterator_to(*j), [](job *done) { delete done; });  // O(1)
+void drop(connection &c) {
+  if (c.is_linked()) {
+    ready.erase(ready.iterator_to(c));  // O(1)
+  }
+  c.fd = -1;
 }
 
-void run_all() {
-  queue.clear_and_dispose([](job *j) {
-    run(*j);  // each job is off the queue before it runs
-    delete j;
-  });
+void service_all() {
+  while (!ready.empty()) {
+    connection &c = ready.front();
+    ready.pop_front();  // off the list first, so servicing may queue it again
+    service(c);
+  }
 }
 ```
 
