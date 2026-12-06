@@ -200,9 +200,11 @@ template<class T, class D> struct owner<T, unique_ownership<D>> {
   static NTD_CONSTEXPR20 pointer release(T &t) noexcept {
     return pointer(&t, slot(t).template take_deleter<deleter_type>());
   }
-  // The element is released first, so its deleter is not inside it when it runs.
+  // The deleter moves out of the element first, as it is destroyed with it.  Calling it directly,
+  // not through a unique_ptr, leaves nothing for a compiler that outlines ~unique_ptr to keep.
   static NTD_CONSTEXPR20 void dispose(T &t) noexcept {
-    release(t);
+    deleter_type d = slot(t).template take_deleter<deleter_type>();
+    d(std::addressof(t));
   }
 
 private:
