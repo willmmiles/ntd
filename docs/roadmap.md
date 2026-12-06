@@ -89,6 +89,7 @@ ESPAsyncWebServer's message queues, which check `size()` on every send, are boun
 
 - **A caching allocator.** It keeps a bounded number of freed blocks for quick reuse, which suits containers that allocate many blocks of one size, such as list nodes.
 - **A chain of byte buffers.** ESPAsyncWebServerWLED's `DynamicBufferList` spreads one large payload over several allocations when the heap is fragmented.
+- **Compile-fail tests.** Some contracts are code that must not compile, such as an element with two owning hooks, or a list that names its element's hook while the element is incomplete. No test checks them; a harness that expects chosen snippets to fail to build would.
 
 ## Out of scope
 
