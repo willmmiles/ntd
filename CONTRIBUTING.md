@@ -41,6 +41,10 @@ The host runs are the main development loop, because building and flashing a boa
 - Properties that depend on a platform's own types, such as Arduino's `String` being trivially relocatable, are checked by device-side tests on each Arduino core.
 - Tests may use `try` and `catch`, in builds with exceptions. The library itself may not.
 
+## Code size
+
+`tools/codegen/codegen.py` compiles each operation of a container alone, for each target, with that platform's own compiler and flags, and reports its code size beside a hand-written equivalent from `tools/codegen/cases/`. ntd aims to match or beat the hand-written code on every target. A change that may affect generated code is measured before and after, with `--json` and `--compare`.
+
 ## Packaging
 
 ntd builds four ways, each with its own file:
