@@ -44,10 +44,13 @@ TEST_CONSTEXPR20 bool hooks() {
     l.push_back(a);
     CHECK(linked(a));
     CHECK(!fwd_linked(a));
-    // A copy of a linked element is unlinked.
+    // A copy or move of a linked element is unlinked.
     node c(a);
     CHECK(!linked(c));
     CHECK(c == 1);
+    node d(std::move(a));
+    CHECK(!linked(d));
+    CHECK(d == 1);
     // Assigning to a linked element leaves it linked, and an unlinked one unlinked.
     a = b;
     CHECK(linked(a));
@@ -120,6 +123,48 @@ static void test_iterator_to(void) {
   CONSTEXPR_TEST(iterator_to);
 }
 
+// Non-owning lists take non-const lvalues and hand back references.
+
+static_assert(takes<L, node &>::value, "");
+static_assert(takes_none<L, node>::value, "");
+static_assert(takes_none<L, const node &>::value, "");
+static_assert(takes<F, node &>::value, "");
+static_assert(takes_none<F, node>::value, "");
+static_assert(takes_none<F, const node &>::value, "");
+
+ASSERT_SAME_TYPE(decltype(std::declval<L &>().pop_front()), node &);
+ASSERT_SAME_TYPE(decltype(std::declval<L &>().pop_back()), node &);
+ASSERT_SAME_TYPE(decltype(std::declval<L &>().extract(std::declval<L::iterator>())), node &);
+ASSERT_SAME_TYPE(decltype(std::declval<F &>().pop_front()), node &);
+ASSERT_SAME_TYPE(decltype(std::declval<F &>().extract_after(std::declval<F::iterator>())), node &);
+
+TEST_CONSTEXPR20 bool hand_back() {
+  node n[] = {0, 1, 2, 3};
+  L l(n, n + 4);
+  F f(n, n + 4);
+  CHECK(&l.pop_front() == &n[0]);
+  CHECK(&l.pop_back() == &n[3]);
+  CHECK(&l.extract(std::next(l.begin())) == &n[2]);
+  CHECK(equals(l, {1}));
+  CHECK(consistent(l));
+  CHECK(&f.pop_front() == &n[0]);
+  CHECK(&f.extract_after(f.begin()) == &n[2]);
+  CHECK(equals(f, {1, 3}));
+  CHECK(consistent(f));
+  for (int k : {0, 2, 3}) {
+    CHECK(!linked(n[k]));
+  }
+  for (int k : {0, 2}) {
+    CHECK(!fwd_linked(n[k]));
+  }
+  return true;
+}
+
+static void test_hand_back(void) {
+  hand_back();
+  CONSTEXPR_TEST(hand_back);
+}
+
 // intrusive_forward_list's push_back, back and append_range
 
 TEST_CONSTEXPR20 bool forward_push_back() {
@@ -179,47 +224,13 @@ static void test_static_storage(void) {
 
 #ifndef TEST_HAS_NO_EXCEPTIONS
 
-// An input iterator over nodes that throws when it reaches the one at throw_at.
-struct throwing_iterator {
-  typedef std::input_iterator_tag iterator_category;
-  typedef node value_type;
-  typedef std::ptrdiff_t difference_type;
-  typedef node *pointer;
-  typedef node &reference;
-
-  node *p;
-  node *throw_at;
-
-  node &operator*() const {
-    if (p == throw_at) {
-      throw 1;
-    }
-    return *p;
-  }
-  throwing_iterator &operator++() {
-    ++p;
-    return *this;
-  }
-  throwing_iterator operator++(int) {
-    throwing_iterator r = *this;
-    ++p;
-    return r;
-  }
-  friend bool operator==(const throwing_iterator &a, const throwing_iterator &b) {
-    return a.p == b.p;
-  }
-  friend bool operator!=(const throwing_iterator &a, const throwing_iterator &b) {
-    return a.p != b.p;
-  }
-};
-
 // An iterator that throws leaves the list unchanged, and the range unlinked.
 static void test_range_insert_throws(void) {
   node held[] = {10, 11};
   node n[] = {0, 1, 2, 3};
   for (int k = 0; k < 4; ++k) {
-    throwing_iterator first{n, n + k};
-    throwing_iterator last{n + 4, n + k};
+    throwing_iterator<node> first{n, n + k};
+    throwing_iterator<node> last{n + 4, n + k};
     {
       L l(held, held + 2);
       try {
@@ -251,6 +262,35 @@ static void test_range_insert_throws(void) {
       CHECK(!fwd_linked(e));
     }
   }
+}
+
+// assign removes the list's elements before it reads the range, so an iterator that throws leaves
+// the list holding only elements of the range, and the rest of the range unlinked.
+template<class C> static void check_assign_throws(bool (*on)(const node &)) {
+  for (int k = 0; k < 4; ++k) {
+    node held[] = {10, 11};
+    node n[] = {0, 1, 2, 3};
+    C c(held, held + 2);
+    try {
+      c.assign(throwing_iterator<node>{n, n + k}, throwing_iterator<node>{n + 4, n + k});
+      CHECK(false);
+    } catch (int) {}
+    for (node &e : c) {
+      CHECK(std::any_of(n, n + k, [&e](const node &x) {
+        return &x == &e;
+      }));
+    }
+    CHECK(!on(held[0]) && !on(held[1]));
+    for (int j = k; j < 4; ++j) {
+      CHECK(!on(n[j]));
+    }
+    CHECK(consistent(c));
+  }
+}
+
+static void test_assign_throws(void) {
+  check_assign_throws<L>(linked);
+  check_assign_throws<F>(fwd_linked);
 }
 
 template<class C> static void check_merge_throws() {
@@ -317,6 +357,7 @@ template<class C> static void check_remove_throws() {
       }
       return x % 2 == 0;
     });
+    CHECK(false);
   } catch (int) {}
   CHECK(equals(c, {1, 3, 4}));
   CHECK(consistent(c));
@@ -336,10 +377,12 @@ void run_ntd_lists_tests() {
   RUN_TEST(test_hooks);
   RUN_TEST(test_tags);
   RUN_TEST(test_iterator_to);
+  RUN_TEST(test_hand_back);
   RUN_TEST(test_forward_push_back);
   RUN_TEST(test_static_storage);
 #ifndef TEST_HAS_NO_EXCEPTIONS
   RUN_TEST(test_range_insert_throws);
+  RUN_TEST(test_assign_throws);
   RUN_TEST(test_merge_throws);
   RUN_TEST(test_sort_throws);
   RUN_TEST(test_remove_throws);

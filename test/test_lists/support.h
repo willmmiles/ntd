@@ -17,6 +17,7 @@
 #include <iterator>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 #include <unity.h>
 
@@ -35,6 +36,16 @@
 #else
 #define TEST_CONSTEXPR20
 #define CONSTEXPR_TEST(f)
+#endif
+
+// From C++23, where std::unique_ptr is constexpr, the owning lists' tests also run in constant
+// evaluation.
+#if __cplusplus > 202002L
+#define TEST_CONSTEXPR23    constexpr
+#define CONSTEXPR23_TEST(f) static_assert(f(), #f)
+#else
+#define TEST_CONSTEXPR23
+#define CONSTEXPR23_TEST(f)
 #endif
 
 inline void check_failed(const char *expr, int line) {
@@ -168,3 +179,72 @@ template<class E> struct cpp17_range {
     return cpp17_input_iterator<E *>(e);
   }
 };
+
+// The forms of insert that act at the second element of either list.
+template<class T, class Tag, class... A>
+TEST_CONSTEXPR20 auto insert_second(ntd::intrusive_list<T, Tag> &c, A &&...a) -> decltype(c.insert(c.cbegin(), std::forward<A>(a)...)) {
+  return c.insert(std::next(c.cbegin()), std::forward<A>(a)...);
+}
+template<class T, class Tag, class... A>
+TEST_CONSTEXPR20 auto insert_second(ntd::intrusive_forward_list<T, Tag> &c, A &&...a) -> decltype(c.insert_after(c.cbegin(), std::forward<A>(a)...)) {
+  return c.insert_after(c.cbegin(), std::forward<A>(a)...);
+}
+
+// Whether push_front(), push_back() and insert take an A, or none of them does.
+template<class...> struct make_void {
+  typedef void type;
+};
+
+template<class C, class A, class = void> struct push_front_takes : std::false_type {};
+template<class C, class A>
+struct push_front_takes<C, A, typename make_void<decltype(std::declval<C &>().push_front(std::declval<A>()))>::type> : std::true_type {};
+
+template<class C, class A, class = void> struct push_back_takes : std::false_type {};
+template<class C, class A>
+struct push_back_takes<C, A, typename make_void<decltype(std::declval<C &>().push_back(std::declval<A>()))>::type> : std::true_type {};
+
+template<class C, class A, class = void> struct insert_takes : std::false_type {};
+template<class C, class A>
+struct insert_takes<C, A, typename make_void<decltype(insert_second(std::declval<C &>(), std::declval<A>()))>::type> : std::true_type {};
+
+template<class C, class A>
+struct takes : std::integral_constant<bool, push_front_takes<C, A>::value && push_back_takes<C, A>::value && insert_takes<C, A>::value> {};
+
+template<class C, class A>
+struct takes_none : std::integral_constant<bool, !push_front_takes<C, A>::value && !push_back_takes<C, A>::value && !insert_takes<C, A>::value> {};
+
+#ifndef TEST_HAS_NO_EXCEPTIONS
+// An input iterator over an array of E, yielding Ref, that throws when it reaches throw_at.
+template<class E, class Ref = E &> struct throwing_iterator {
+  typedef std::input_iterator_tag iterator_category;
+  typedef E value_type;
+  typedef std::ptrdiff_t difference_type;
+  typedef E *pointer;
+  typedef Ref reference;
+
+  E *p;
+  E *throw_at;
+
+  Ref operator*() const {
+    if (p == throw_at) {
+      throw 1;
+    }
+    return static_cast<Ref>(*p);
+  }
+  throwing_iterator &operator++() {
+    ++p;
+    return *this;
+  }
+  throwing_iterator operator++(int) {
+    throwing_iterator r = *this;
+    ++p;
+    return r;
+  }
+  friend bool operator==(const throwing_iterator &a, const throwing_iterator &b) {
+    return a.p == b.p;
+  }
+  friend bool operator!=(const throwing_iterator &a, const throwing_iterator &b) {
+    return a.p != b.p;
+  }
+};
+#endif

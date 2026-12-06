@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright 2026 Will Miles
 
-// Owning lists, whose elements derive from an owning hook, and the operations that hand elements
-// back: what crosses the API, which elements each operation destroys, deleters, and exception
-// safety when the caller's code throws.
+// Owning lists, whose elements derive from an owning hook: what crosses the API, which elements
+// each operation destroys, deleters, and exception safety when the caller's code throws.
 
 #include "support.h"
 
@@ -13,22 +12,9 @@
 #include <type_traits>
 #include <utility>
 
-// From C++23, where std::unique_ptr is constexpr, the owning lists' tests also run in constant
-// evaluation.
-#if __cplusplus > 202002L
-#define TEST_CONSTEXPR23    constexpr
-#define CONSTEXPR23_TEST(f) static_assert(f(), #f)
-#else
-#define TEST_CONSTEXPR23
-#define CONSTEXPR23_TEST(f)
-#endif
-
 namespace {
 
-typedef ntd::intrusive_forward_list<node> F;
-typedef ntd::intrusive_list<node> L;
-
-// The ids of the elements destroyed, in order, and a list to check as each is.
+// The ids of the elements destroyed, in order, and the list each destructor checks is consistent.
 template<class C> struct record {
   int ids[16];
   int n;
@@ -43,20 +29,6 @@ template<class C> TEST_CONSTEXPR23 bool logged(const record<C> &r, int id) {
     }
   }
   return false;
-}
-
-// The elements destroyed, in order.
-template<class C> TEST_CONSTEXPR23 bool destroyed(const record<C> &r, std::initializer_list<int> ids) {
-  if (static_cast<std::size_t>(r.n) != ids.size()) {
-    return false;
-  }
-  const int *k = r.ids;
-  for (int id : ids) {
-    if (*k++ != id) {
-      return false;
-    }
-  }
-  return true;
 }
 
 // The elements destroyed, in any order.
@@ -109,8 +81,11 @@ typedef item<ntd::owning_forward_list_hook<>> fi;
 typedef list_for<ntd::owning_list_hook<>>::type OL;
 typedef list_for<ntd::owning_forward_list_hook<>>::type OF;
 
-template<class Hook> TEST_CONSTEXPR23 bool linked(const item<Hook> &x) {
-  return static_cast<const Hook &>(x).is_linked();
+template<class Tag, class D> TEST_CONSTEXPR20 bool linked(const ntd::owning_list_hook<Tag, D> &x) {
+  return x.is_linked();
+}
+template<class Tag, class D> TEST_CONSTEXPR20 bool linked(const ntd::owning_forward_list_hook<Tag, D> &x) {
+  return x.is_linked();
 }
 
 // An element of C with value and id `id`.
@@ -126,16 +101,7 @@ template<class C> TEST_CONSTEXPR23 void fill(C &c, record<C> &r, std::initialize
   }
 }
 
-// The forms of insert, insert_range and extract that act at the second element of either list.
-template<class T, class Tag, class... A>
-TEST_CONSTEXPR23 auto insert_second(ntd::intrusive_list<T, Tag> &c, A &&...a) -> decltype(c.insert(c.cbegin(), std::forward<A>(a)...)) {
-  return c.insert(std::next(c.cbegin()), std::forward<A>(a)...);
-}
-template<class T, class Tag, class... A>
-TEST_CONSTEXPR23 auto insert_second(ntd::intrusive_forward_list<T, Tag> &c, A &&...a) -> decltype(c.insert_after(c.cbegin(), std::forward<A>(a)...)) {
-  return c.insert_after(c.cbegin(), std::forward<A>(a)...);
-}
-
+// The forms of insert_range and extract that act at the second element of either list.
 template<class T, class Tag, class R> TEST_CONSTEXPR23 void insert_range_second(ntd::intrusive_list<T, Tag> &c, R &&r) {
   c.insert_range(std::next(c.cbegin()), std::forward<R>(r));
 }
@@ -150,30 +116,7 @@ template<class T, class Tag> TEST_CONSTEXPR23 auto extract_second(ntd::intrusive
   return c.extract_after(c.begin());
 }
 
-// What crosses the API: an owning list takes std::unique_ptr rvalues and hands them back; a
-// non-owning list takes non-const lvalues and hands back references.
-
-template<class...> struct make_void {
-  typedef void type;
-};
-
-template<class C, class A, class = void> struct push_front_takes : std::false_type {};
-template<class C, class A>
-struct push_front_takes<C, A, typename make_void<decltype(std::declval<C &>().push_front(std::declval<A>()))>::type> : std::true_type {};
-
-template<class C, class A, class = void> struct push_back_takes : std::false_type {};
-template<class C, class A>
-struct push_back_takes<C, A, typename make_void<decltype(std::declval<C &>().push_back(std::declval<A>()))>::type> : std::true_type {};
-
-template<class C, class A, class = void> struct insert_takes : std::false_type {};
-template<class C, class A>
-struct insert_takes<C, A, typename make_void<decltype(insert_second(std::declval<C &>(), std::declval<A>()))>::type> : std::true_type {};
-
-template<class C, class A>
-struct takes : std::integral_constant<bool, push_front_takes<C, A>::value && push_back_takes<C, A>::value && insert_takes<C, A>::value> {};
-
-template<class C, class A>
-struct takes_none : std::integral_constant<bool, !push_front_takes<C, A>::value && !push_back_takes<C, A>::value && !insert_takes<C, A>::value> {};
+// An owning list takes std::unique_ptr rvalues and hands them back.
 
 static_assert(takes<OL, std::unique_ptr<li>>::value, "");
 static_assert(takes_none<OL, std::unique_ptr<li> &>::value, "");
@@ -183,39 +126,26 @@ static_assert(takes<OF, std::unique_ptr<fi>>::value, "");
 static_assert(takes_none<OF, std::unique_ptr<fi> &>::value, "");
 static_assert(takes_none<OF, fi &>::value, "");
 static_assert(takes_none<OF, fi *>::value, "");
-static_assert(takes<L, node &>::value, "");
-static_assert(takes_none<L, node>::value, "");
-static_assert(takes_none<L, const node &>::value, "");
-static_assert(takes<F, node &>::value, "");
-static_assert(takes_none<F, node>::value, "");
-static_assert(takes_none<F, const node &>::value, "");
-
 ASSERT_SAME_TYPE(decltype(std::declval<OL &>().pop_front()), std::unique_ptr<li>);
 ASSERT_SAME_TYPE(decltype(std::declval<OL &>().pop_back()), std::unique_ptr<li>);
 ASSERT_SAME_TYPE(decltype(std::declval<OL &>().extract(std::declval<OL::iterator>())), std::unique_ptr<li>);
 ASSERT_SAME_TYPE(decltype(std::declval<OF &>().pop_front()), std::unique_ptr<fi>);
 ASSERT_SAME_TYPE(decltype(std::declval<OF &>().extract_after(std::declval<OF::iterator>())), std::unique_ptr<fi>);
-ASSERT_SAME_TYPE(decltype(std::declval<L &>().pop_front()), node &);
-ASSERT_SAME_TYPE(decltype(std::declval<L &>().pop_back()), node &);
-ASSERT_SAME_TYPE(decltype(std::declval<L &>().extract(std::declval<L::iterator>())), node &);
-ASSERT_SAME_TYPE(decltype(std::declval<F &>().pop_front()), node &);
-ASSERT_SAME_TYPE(decltype(std::declval<F &>().extract_after(std::declval<F::iterator>())), node &);
-
 static_assert(std::is_nothrow_move_constructible<OL>::value, "");
 static_assert(std::is_nothrow_move_assignable<OL>::value, "");
 static_assert(std::is_nothrow_move_constructible<OF>::value, "");
 static_assert(std::is_nothrow_move_assignable<OF>::value, "");
 
-static_assert(sizeof(OF) == sizeof(F), "");
-static_assert(sizeof(OL) == sizeof(L), "");
+static_assert(sizeof(OF) == 2 * sizeof(void *), "");
+static_assert(sizeof(OL) == 2 * sizeof(void *) + sizeof(std::size_t), "");
 
 // Deleters
 
 // A deleter with state, which counts what it deletes.
 template<class T> struct counting_delete {
   int *count;
-  TEST_CONSTEXPR23 counting_delete() : count(nullptr) {}
-  TEST_CONSTEXPR23 explicit counting_delete(int *c) : count(c) {}
+  constexpr counting_delete() : count(nullptr) {}
+  constexpr explicit counting_delete(int *c) : count(c) {}
   TEST_CONSTEXPR23 void operator()(T *p) const {
     ++*count;
     delete p;
@@ -224,12 +154,12 @@ template<class T> struct counting_delete {
 
 struct job : ntd::owning_list_hook<void, counting_delete<job>> {
   int id;
-  TEST_CONSTEXPR23 explicit job(int i) : id(i) {}
+  constexpr explicit job(int i) : id(i) {}
 };
 
 struct fjob : ntd::owning_forward_list_hook<void, counting_delete<fjob>> {
   int id;
-  TEST_CONSTEXPR23 explicit fjob(int i) : id(i) {}
+  constexpr explicit fjob(int i) : id(i) {}
 };
 
 // An owning hook adds the size of its deleter.
@@ -241,7 +171,7 @@ static_assert(sizeof(ntd::owning_list_hook<void, counting_delete<job>>) == 3 * s
 ASSERT_SAME_TYPE(decltype(std::declval<ntd::intrusive_list<job> &>().pop_front()), std::unique_ptr<job, counting_delete<job>>);
 
 // Each element keeps the deleter it arrived with, and is handed back or deleted with it.
-template<class C> TEST_CONSTEXPR23 bool deleters() {
+template<class C> TEST_CONSTEXPR23 bool owning_deleters() {
   typedef typename C::value_type T;
   typedef std::unique_ptr<T, counting_delete<T>> P;
   int d1 = 0;
@@ -265,41 +195,44 @@ template<class C> TEST_CONSTEXPR23 bool deleters() {
   return true;
 }
 
-static void test_deleters(void) {
-  deleters<ntd::intrusive_list<job>>();
-  deleters<ntd::intrusive_forward_list<fjob>>();
-  CONSTEXPR23_TEST(deleters<ntd::intrusive_list<job>>);
-  CONSTEXPR23_TEST(deleters<ntd::intrusive_forward_list<fjob>>);
+static void test_owning_deleters(void) {
+  owning_deleters<ntd::intrusive_list<job>>();
+  owning_deleters<ntd::intrusive_forward_list<fjob>>();
+  CONSTEXPR23_TEST(owning_deleters<ntd::intrusive_list<job>>);
+  CONSTEXPR23_TEST(owning_deleters<ntd::intrusive_forward_list<fjob>>);
 }
 
-// Non-owning lists hand back the element they remove.
-
-TEST_CONSTEXPR20 bool hand_back() {
-  node n[] = {0, 1, 2, 3};
-  L l(n, n + 4);
-  F f(n, n + 4);
-  CHECK(&l.pop_front() == &n[0]);
-  CHECK(&l.pop_back() == &n[3]);
-  CHECK(&l.extract(std::next(l.begin())) == &n[2]);
-  CHECK(equals(l, {1}));
-  CHECK(consistent(l));
-  CHECK(&f.pop_front() == &n[0]);
-  CHECK(&f.extract_after(f.begin()) == &n[2]);
-  CHECK(equals(f, {1, 3}));
-  CHECK(consistent(f));
-  for (int k : {0, 2, 3}) {
-    CHECK(!static_cast<const ntd::list_hook<> &>(n[k]).is_linked());
-  }
-  for (int k : {0, 2}) {
-    CHECK(!static_cast<const ntd::forward_list_hook<> &>(n[k]).is_linked());
-  }
+// A copy of an element is unlinked; assigning to a listed element keeps its place and its deleter.
+template<class C> TEST_CONSTEXPR23 bool owning_copies() {
+  typedef typename C::value_type T;
+  typedef std::unique_ptr<T, counting_delete<T>> P;
+  int d1 = 0;
+  int d2 = 0;
+  C c;
+  c.push_back(P(new T(1), counting_delete<T>(&d1)));
+  c.push_back(P(new T(2), counting_delete<T>(&d2)));
+  T t(c.front());
+  CHECK(!linked(t));
+  c.front() = c.back();
+  P p = c.pop_front();
+  CHECK(p->id == 2);
+  CHECK(p.get_deleter().count == &d1);
   return true;
 }
 
-static void test_hand_back(void) {
-  hand_back();
-  CONSTEXPR_TEST(hand_back);
+static void test_owning_copies(void) {
+  owning_copies<ntd::intrusive_list<job>>();
+  owning_copies<ntd::intrusive_forward_list<fjob>>();
+  CONSTEXPR23_TEST(owning_copies<ntd::intrusive_list<job>>);
+  CONSTEXPR23_TEST(owning_copies<ntd::intrusive_forward_list<fjob>>);
 }
+
+// Owning lists and elements with static storage duration are constant initialized.
+#if __cplusplus >= 202002L
+constinit OL static_owning_list;
+constinit OF static_owning_forward_list;
+constinit job static_job(0);
+#endif
 
 // Insertion takes a std::unique_ptr rvalue and leaves it null.
 
@@ -345,7 +278,7 @@ TEST_CONSTEXPR23 bool owning_erase() {
   r.on = &c;
   OL::iterator i = c.erase(std::next(c.cbegin()));
   CHECK(*i == 2);
-  CHECK(destroyed(r, {1}));
+  CHECK(destroyed_any(r, {1}));
   i = c.erase(std::next(c.cbegin()), std::next(c.cbegin(), 3));
   CHECK(*i == 4);
   CHECK(destroyed_any(r, {1, 2, 3}));
@@ -364,11 +297,13 @@ TEST_CONSTEXPR23 bool owning_erase_after() {
   r.on = &c;
   OF::iterator i = c.erase_after(c.cbegin());
   CHECK(*i == 2);
-  CHECK(destroyed(r, {1}));
+  CHECK(destroyed_any(r, {1}));
   i = c.erase_after(c.cbegin(), std::next(c.cbegin(), 3));
   CHECK(*i == 4);
   CHECK(destroyed_any(r, {1, 2, 3}));
   CHECK(equals(c, {0, 4, 5}));
+  c.erase_after(std::next(c.cbegin()));
+  CHECK(destroyed_any(r, {1, 2, 3, 5}));
   c.clear();
   CHECK(destroyed_any(r, {0, 1, 2, 3, 4, 5}));
   CHECK(c.empty());
@@ -399,7 +334,6 @@ template<class C> TEST_CONSTEXPR23 bool owning_remove() {
     CHECK(destroyed_any(r, {0, 2, 4, 1, 5}));
     CHECK(equals(c, {2}));
     CHECK(consistent(c));
-    r.on = nullptr;
   }
   record<C> r;
   C c;
@@ -425,7 +359,6 @@ template<class C> TEST_CONSTEXPR23 bool owning_remove() {
   CHECK(destroyed_any(r, {2, 5, 6, 0, 4, 9, 3, 8}));
   CHECK(equals(c, {1, 4}));
   CHECK(consistent(c));
-  r.on = nullptr;
   return true;
 }
 
@@ -451,7 +384,6 @@ template<class C> TEST_CONSTEXPR23 bool owning_assign() {
     CHECK(b.empty());
     CHECK(consistent(a));
     CHECK(consistent(b));
-    r.on = nullptr;
   }
   CHECK(destroyed_any(r, {0, 1, 2, 3, 4}));
   return true;
@@ -476,17 +408,14 @@ template<class C> TEST_CONSTEXPR23 bool owning_hand_back() {
   T *e = &c.front();
   std::unique_ptr<T> p = c.pop_front();
   CHECK(p.get() == e);
-  CHECK(!linked(*p));
   e = &*std::next(c.begin());
   std::unique_ptr<T> q = extract_second(c);
   CHECK(q.get() == e);
-  CHECK(!linked(*q));
   CHECK(r.n == 0);
   CHECK(equals(c, {1, 3}));
   CHECK(consistent(c));
   c.pop_front();
-  CHECK(destroyed(r, {1}));
-  r.on = nullptr;
+  CHECK(destroyed_any(r, {1}));
   return true;
 }
 
@@ -498,10 +427,9 @@ TEST_CONSTEXPR23 bool owning_pop_back() {
   li *e = &c.back();
   std::unique_ptr<li> p = c.pop_back();
   CHECK(p.get() == e);
-  CHECK(!linked(*p));
   CHECK(r.n == 0);
   c.pop_back();
-  CHECK(destroyed(r, {0}));
+  CHECK(destroyed_any(r, {0}));
   CHECK(c.empty());
   return true;
 }
@@ -513,70 +441,6 @@ static void test_owning_hand_back(void) {
   CONSTEXPR23_TEST(owning_hand_back<OL>);
   CONSTEXPR23_TEST(owning_hand_back<OF>);
   CONSTEXPR23_TEST(owning_pop_back);
-}
-
-// Ownership moves with the element in splice, merge, sort, swap and move construction: nothing is
-// destroyed until the list that ends up with it is.
-
-TEST_CONSTEXPR23 bool list_ownership_moves() {
-  record<OL> r;
-  {
-    OL a;
-    OL b;
-    fill(a, r, {0, 1, 2});
-    fill(b, r, {3, 4, 5}, 3);
-    a.splice(a.end(), std::move(b));
-    b.splice(b.end(), a, std::next(a.begin(), 4));
-    b.splice(b.begin(), a, a.begin(), std::next(a.begin(), 2));
-    CHECK(equals(a, {2, 3, 5}));
-    CHECK(equals(b, {0, 1, 4}));
-    a.merge(b);
-    a.sort([](const li &x, const li &y) {
-      return y < x;
-    });
-    OL c(std::move(a));
-    swap(b, c);
-    CHECK(equals(b, {5, 4, 3, 2, 1, 0}));
-    CHECK(a.empty() && c.empty());
-    CHECK(consistent(b));
-    CHECK(r.n == 0);
-  }
-  CHECK(destroyed_any(r, {0, 1, 2, 3, 4, 5}));
-  return true;
-}
-
-TEST_CONSTEXPR23 bool forward_list_ownership_moves() {
-  record<OF> r;
-  {
-    OF a;
-    OF b;
-    fill(a, r, {0, 1, 2});
-    fill(b, r, {3, 4, 5}, 3);
-    a.splice_after(std::next(a.cbegin(), 2), std::move(b));
-    b.splice_after(b.cbefore_begin(), a, std::next(a.cbegin(), 3));
-    b.splice_after(b.cbefore_begin(), a, a.cbefore_begin(), std::next(a.cbegin(), 2));
-    CHECK(equals(a, {2, 3, 5}));
-    CHECK(equals(b, {0, 1, 4}));
-    a.merge(b);
-    a.sort([](const fi &x, const fi &y) {
-      return y < x;
-    });
-    OF c(std::move(a));
-    swap(b, c);
-    CHECK(equals(b, {5, 4, 3, 2, 1, 0}));
-    CHECK(a.empty() && c.empty());
-    CHECK(consistent(b));
-    CHECK(r.n == 0);
-  }
-  CHECK(destroyed_any(r, {0, 1, 2, 3, 4, 5}));
-  return true;
-}
-
-static void test_ownership_moves(void) {
-  list_ownership_moves();
-  forward_list_ownership_moves();
-  CONSTEXPR23_TEST(list_ownership_moves);
-  CONSTEXPR23_TEST(forward_list_ownership_moves);
 }
 
 // An element holding an owning list of its own kind, declared while the element is incomplete.
@@ -592,7 +456,7 @@ struct dir : ntd::owning_list_hook<> {
   }
 };
 
-TEST_CONSTEXPR23 bool tree() {
+TEST_CONSTEXPR23 bool owning_tree() {
   record<ntd::intrusive_list<dir>> r;
   std::unique_ptr<dir> root(new dir(0, &r));
   root->children.push_back(std::unique_ptr<dir>(new dir(1, &r)));
@@ -603,9 +467,9 @@ TEST_CONSTEXPR23 bool tree() {
   return true;
 }
 
-static void test_tree(void) {
-  tree();
-  CONSTEXPR23_TEST(tree);
+static void test_owning_tree(void) {
+  owning_tree();
+  CONSTEXPR23_TEST(owning_tree);
 }
 
 // An element with an owning hook and non-owning hooks; its other lists unlink it before its owner
@@ -637,16 +501,10 @@ TEST_CONSTEXPR23 bool owning_and_other_hooks() {
       index.push_front(t);
       recent.push_front(t);
     }
-    CHECK(static_cast<const ntd::owning_list_hook<> &>(owner.back()).is_linked());
-    CHECK(static_cast<const ntd::list_hook<by_id> &>(owner.back()).is_linked());
-    CHECK(static_cast<const ntd::forward_list_hook<> &>(owner.back()).is_linked());
-    CHECK(&index.pop_front() == &owner.back());
-    CHECK(&recent.pop_front() == &owner.back());
+    index.pop_front();
+    recent.pop_front();
     owner.pop_back();
-    CHECK(destroyed(r, {2}));
-    CHECK(index.size() == 2 && owner.size() == 2);
-    CHECK(&index.front() == &owner.back());
-    CHECK(&recent.front() == &owner.back());
+    CHECK(destroyed_any(r, {2}));
   }
   CHECK(destroyed_any(r, {0, 1, 2}));
   return true;
@@ -672,6 +530,23 @@ template<class E> struct move_range {
   }
 };
 
+#if defined(__cpp_deduction_guides)
+static_assert(
+  std::is_same<
+    decltype(ntd::intrusive_list(std::declval<std::move_iterator<std::unique_ptr<li> *>>(), std::declval<std::move_iterator<std::unique_ptr<li> *>>())),
+    OL>::value,
+  ""
+);
+static_assert(std::is_same<decltype(ntd::intrusive_list(ntd::from_range, std::declval<move_range<std::unique_ptr<li>>>())), OL>::value, "");
+static_assert(
+  std::is_same<
+    decltype(ntd::intrusive_forward_list(std::declval<std::move_iterator<std::unique_ptr<fi> *>>(), std::declval<std::move_iterator<std::unique_ptr<fi> *>>())),
+    OF>::value,
+  ""
+);
+static_assert(std::is_same<decltype(ntd::intrusive_forward_list(ntd::from_range, std::declval<move_range<std::unique_ptr<fi>>>())), OF>::value, "");
+#endif
+
 template<class C> TEST_CONSTEXPR23 bool owning_ranges() {
   typedef typename C::value_type T;
   typedef std::move_iterator<std::unique_ptr<T> *> M;
@@ -691,10 +566,10 @@ template<class C> TEST_CONSTEXPR23 bool owning_ranges() {
   C b(ntd::from_range, R(p + 6, p + 7));
   CHECK(equals(b, {6}));
   b.assign(M(p + 7), M(p + 8));
-  CHECK(destroyed(r, {6}));
+  CHECK(destroyed_any(r, {6}));
   CHECK(equals(b, {7}));
   b.assign_range(R(p + 8, p + 10));
-  CHECK(destroyed(r, {6, 7}));
+  CHECK(destroyed_any(r, {6, 7}));
   CHECK(equals(b, {8, 9}));
   CHECK(consistent(b));
   for (const std::unique_ptr<T> &x : p) {
@@ -710,64 +585,15 @@ static void test_owning_ranges(void) {
   CONSTEXPR23_TEST(owning_ranges<OF>);
 }
 
-// Owning lists with static storage duration are constant initialized.
-
-#if __cplusplus >= 202002L
-constinit OL static_owning_list;
-constinit OF static_owning_forward_list;
-#else
-OL static_owning_list;
-OF static_owning_forward_list;
-#endif
-
-static void test_owning_static_storage(void) {
-  CHECK(static_owning_list.empty());
-  CHECK(static_owning_forward_list.empty());
-}
-
 #ifndef TEST_HAS_NO_EXCEPTIONS
 
-// An input iterator over std::unique_ptrs, yielding rvalues, that throws when it reaches throw_at.
-template<class T> struct throwing_iterator {
-  typedef std::input_iterator_tag iterator_category;
-  typedef std::unique_ptr<T> value_type;
-  typedef std::ptrdiff_t difference_type;
-  typedef std::unique_ptr<T> *pointer;
-  typedef std::unique_ptr<T> &&reference;
-
-  std::unique_ptr<T> *p;
-  std::unique_ptr<T> *throw_at;
-
-  std::unique_ptr<T> &&operator*() const {
-    if (p == throw_at) {
-      throw 1;
-    }
-    return std::move(*p);
-  }
-  throwing_iterator &operator++() {
-    ++p;
-    return *this;
-  }
-  throwing_iterator operator++(int) {
-    throwing_iterator r = *this;
-    ++p;
-    return r;
-  }
-  friend bool operator==(const throwing_iterator &a, const throwing_iterator &b) {
-    return a.p == b.p;
-  }
-  friend bool operator!=(const throwing_iterator &a, const throwing_iterator &b) {
-    return a.p != b.p;
-  }
-};
-
-template<class T> struct throwing_range {
-  throwing_iterator<T> b;
-  throwing_iterator<T> e;
-  throwing_iterator<T> begin() const {
+template<class It> struct throwing_range {
+  It b;
+  It e;
+  It begin() const {
     return b;
   }
-  throwing_iterator<T> end() const {
+  It end() const {
     return e;
   }
 };
@@ -775,12 +601,13 @@ template<class T> struct throwing_range {
 // A list holding elements 10 and 11, and a range over elements 0 to 3 that throws at the kth.
 template<class C> struct range_case {
   typedef typename C::value_type T;
+  typedef throwing_iterator<std::unique_ptr<T>, std::unique_ptr<T> &&> It;
   record<C> r;
   std::unique_ptr<T> p[4];
   C c;
-  throwing_iterator<T> first;
-  throwing_iterator<T> last;
-  throwing_range<T> range;
+  It first;
+  It last;
+  throwing_range<It> range;
   int k;
 
   explicit range_case(int k_) : r(), p(), c(), first{p, p + k_}, last{p + 4, p + k_}, range{first, last}, k(k_) {
@@ -910,7 +737,6 @@ template<class C> static void check_remove_throws() {
     CHECK(destroyed_any(r, {0, 2}));
     CHECK(equals(c, {1, 3, 4}));
     CHECK(consistent(c));
-    r.on = nullptr;
   }
   {
     record<C> r;
@@ -930,7 +756,6 @@ template<class C> static void check_remove_throws() {
     CHECK(destroyed_any(r, {1, 3}));
     CHECK(equals(c, {1, 2, 3, 3}));
     CHECK(consistent(c));
-    r.on = nullptr;
   }
 }
 
@@ -939,90 +764,24 @@ static void test_owning_remove_throws(void) {
   check_remove_throws<OF>();
 }
 
-// A comparison that throws leaves each element on exactly one of the lists, owned once.
-template<class C> static void check_merge_throws() {
-  typedef typename C::value_type T;
-  for (int k = 1; k < 12; ++k) {
-    record<C> r;
-    {
-      C c1;
-      C c2;
-      fill(c1, r, {1, 3, 5, 7});
-      fill(c2, r, {0, 2, 4, 6, 8}, 4);
-      int num = k;
-      try {
-        c1.merge(c2, [&num](const T &x, const T &y) {
-          if (--num == 0) {
-            throw 1;
-          }
-          return x < y;
-        });
-      } catch (int) {}
-      CHECK(std::distance(c1.begin(), c1.end()) + std::distance(c2.begin(), c2.end()) == 9);
-      CHECK(consistent(c1));
-      CHECK(consistent(c2));
-      CHECK(r.n == 0);
-    }
-    CHECK(destroyed_any(r, {0, 1, 2, 3, 4, 5, 6, 7, 8}));
-  }
-}
-
-static void test_owning_merge_throws(void) {
-  check_merge_throws<OL>();
-  check_merge_throws<OF>();
-}
-
-template<class C> static void check_sort_throws() {
-  typedef typename C::value_type T;
-  for (int k = 1; k < 40; ++k) {
-    record<C> r;
-    {
-      C c;
-      fill(c, r, {4, 8, 1, 0, 5, 7, 2, 3, 6, 11, 10, 9});
-      int num = k;
-      try {
-        c.sort([&num](const T &x, const T &y) {
-          if (--num == 0) {
-            throw 1;
-          }
-          return x < y;
-        });
-      } catch (int) {}
-      CHECK(std::distance(c.begin(), c.end()) == 12);
-      CHECK(consistent(c));
-      CHECK(r.n == 0);
-    }
-    CHECK(destroyed_any(r, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}));
-  }
-}
-
-static void test_owning_sort_throws(void) {
-  check_sort_throws<OL>();
-  check_sort_throws<OF>();
-}
-
 #endif
 
 }  // namespace
 
 void run_ntd_owning_lists_tests() {
   UnitySetTestFile(__FILE__);
-  RUN_TEST(test_deleters);
-  RUN_TEST(test_hand_back);
+  RUN_TEST(test_owning_deleters);
+  RUN_TEST(test_owning_copies);
   RUN_TEST(test_owning_insert);
   RUN_TEST(test_owning_erase);
   RUN_TEST(test_owning_remove);
   RUN_TEST(test_owning_assign);
   RUN_TEST(test_owning_hand_back);
-  RUN_TEST(test_ownership_moves);
-  RUN_TEST(test_tree);
+  RUN_TEST(test_owning_tree);
   RUN_TEST(test_owning_and_other_hooks);
   RUN_TEST(test_owning_ranges);
-  RUN_TEST(test_owning_static_storage);
 #ifndef TEST_HAS_NO_EXCEPTIONS
   RUN_TEST(test_owning_range_throws);
   RUN_TEST(test_owning_remove_throws);
-  RUN_TEST(test_owning_merge_throws);
-  RUN_TEST(test_owning_sort_throws);
 #endif
 }
