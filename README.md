@@ -69,10 +69,44 @@ void drop(connection &c) {
 
 void service_all() {
   while (!ready.empty()) {
-    connection &c = ready.front();
-    ready.pop_front();  // off the list first, so servicing may queue it again
+    connection &c = ready.pop_front();  // off the list first, so servicing may queue it again
     service(c);
   }
+}
+```
+
+### Job queue
+
+A list whose elements derive from an owning hook owns them: it takes them as `std::unique_ptr`, and destroys what it removes. Allocating a job is the only step that can fail.
+
+```cpp
+#include <ntd.h>
+
+struct job : ntd::owning_list_hook<> {
+  int id;
+  explicit job(int i) : id(i) {}
+};
+
+ntd::intrusive_list<job> queue;
+
+bool submit(int id) {
+  auto j = ntd::make_unique_nothrow<job>(id);
+  if (!j) {
+    return false;  // out of memory: the caller decides what to do
+  }
+  queue.push_back(std::move(j));  // the queue owns it now
+  return true;
+}
+
+void cancel(int id) {
+  queue.remove_if([id](const job &j) { return j.id == id; });  // destroys the canceled jobs
+}
+
+void run_all() {
+  while (!queue.empty()) {
+    std::unique_ptr<job> j = queue.pop_front();  // off the queue before it runs
+    run(*j);
+  }  // each job is destroyed once it has run
 }
 ```
 
