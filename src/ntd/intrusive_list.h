@@ -485,8 +485,11 @@ public:
   template<class U = T> NTD_CONSTEXPR20 void push_back(typename owner<U>::in t) {
     link *n = cast::to_link(owner<U>::adopt(std::forward<typename owner<U>::in>(t)));
     NTD_ASSERT(n->next_ == n);
+    // Loading before storing spares the ESP32 a memw, which its PSRAM workaround puts between a
+    // store and a later load.
+    link *last = tail_;
     n->next_ = nullptr;
-    tail_->next_ = n;
+    last->next_ = n;
     tail_ = n;
   }
   template<class R> NTD_CONSTEXPR20 void prepend_range(R &&r) {
