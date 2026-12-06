@@ -1023,8 +1023,19 @@ public:
 
   NTD_CONSTEXPR20 void splice(const_iterator pos, intrusive_list &o) {
     NTD_ASSERT(&o != this);
-    transfer(pos.p_, o.end_.next_, &o.end_);
+    if (o.empty()) {
+      return;
+    }
+    link *p = pos.p_;
+    link *f = o.end_.next_;
+    link *l = o.end_.prev_;
+    f->prev_ = p->prev_;
+    p->prev_->next_ = f;
+    l->next_ = p;
+    p->prev_ = l;
     size_ += o.size_;
+    o.end_.next_ = &o.end_;
+    o.end_.prev_ = &o.end_;
     o.size_ = 0;
   }
   NTD_CONSTEXPR20 void splice(const_iterator pos, intrusive_list &&o) {
