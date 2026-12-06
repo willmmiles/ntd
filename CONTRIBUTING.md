@@ -27,13 +27,13 @@ These are rules, not guidelines. A change that breaks one needs the rule changed
 Every part ships with tests, written for Unity and run with `pio test`. The same tests run on the host and on boards:
 
 ```sh
-pio test -e native -e native-noexceptions -e native-asan -e native-cxx20 -e native-cxx23   # host
+pio test -e native -e native-noexceptions -e native-asan -e native-cxx14 -e native-cxx17 -e native-cxx20 -e native-cxx23 -e native-cxx26   # host
 pio test -e esp32                                          # arduino-esp32 3.x
 pio test -e esp32-arduino2                                 # arduino-esp32 2.x
 pio test -e esp8266
 ```
 
-The host runs are the main development loop, because building and flashing a board is slow. They build with `-std=gnu++11`, with and without exceptions, and under AddressSanitizer and UndefinedBehaviorSanitizer. `native-cxx20` and `native-cxx23` build with `-std=gnu++20` and `-std=gnu++23`, and also run in constant evaluation the tests that can run there.
+The host runs are the main development loop, because building and flashing a board is slow. They build with `-std=gnu++11`, with and without exceptions, and under AddressSanitizer and UndefinedBehaviorSanitizer. `native-cxx14` to `native-cxx26` build with each later standard, from `-std=gnu++14` to `-std=gnu++26`; from C++20 they also run in constant evaluation the tests that can run there.
 
 - Each suite is a folder, `test/test_<part>/`. Unity runs only what `RUN_TEST` lists, so the pre-commit hook `test/check_registration.py` fails if a test is never run.
 - Tests check behavior through the public API, following the requirements the C++ standard places on the corresponding standard type.
