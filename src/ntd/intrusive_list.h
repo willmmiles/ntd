@@ -481,7 +481,11 @@ public:
     insert_after<U>(cbefore_begin(), std::forward<typename owner<U>::in>(t));
   }
   template<class U = T> NTD_CONSTEXPR20 void push_back(typename owner<U>::in t) {
-    insert_after<U>(const_iterator(tail_), std::forward<typename owner<U>::in>(t));
+    link *n = cast::to_link(owner<U>::adopt(std::forward<typename owner<U>::in>(t)));
+    NTD_ASSERT(n->next_ == n);
+    n->next_ = nullptr;
+    tail_->next_ = n;
+    tail_ = n;
   }
   template<class R> NTD_CONSTEXPR20 void prepend_range(R &&r) {
     insert_range_after(cbefore_begin(), r);
