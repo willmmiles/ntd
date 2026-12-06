@@ -946,8 +946,9 @@ public:
     return rend();
   }
 
+  // Comparing links, not the count, lets a loop that tests empty() and takes front() load once.
   NTD_NODISCARD NTD_CONSTEXPR20 bool empty() const noexcept {
-    return size_ == 0;
+    return end_.next_ == &end_;
   }
   NTD_CONSTEXPR20 size_type size() const noexcept {
     return size_;
