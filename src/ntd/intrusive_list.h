@@ -601,23 +601,10 @@ public:
   }
 
   NTD_CONSTEXPR20 size_type remove(const T &value) {
-    return remove_if(equal_to_value{value});
+    return remove_if_(equal_to_value{value}, std::addressof(value));
   }
-  // An owning list keeps the elements it removes in a local list, destroying none until the last
-  // comparison, as the predicate may refer to one of them.
   template<class P> NTD_CONSTEXPR20 size_type remove_if(P pred) {
-    typename std::conditional<owner<T>::owning::value, intrusive_forward_list, unlinker>::type removed;
-    size_type n = 0;
-    link *p = &head_;
-    while (link *c = p->next_) {
-      if (pred(*cast::value(c))) {
-        removed.set_aside_after(*this, p);
-        ++n;
-      } else {
-        p = c;
-      }
-    }
-    return n;
+    return remove_if_(pred, nullptr);
   }
 
   NTD_CONSTEXPR20 size_type unique() {
@@ -753,16 +740,41 @@ private:
     o.tail_ = &o.head_;
   }
 
-  // Moves the element after p in o to the end of this list, for remove_if().
-  NTD_CONSTEXPR20 void set_aside_after(intrusive_forward_list &o, link *p) noexcept {
-    splice_after(const_iterator(tail_), o, const_iterator(p));
-  }
-  // Takes the place of that list where the elements are not owned, and only unlinks them.
-  struct unlinker {
-    NTD_CONSTEXPR20 void set_aside_after(intrusive_forward_list &o, link *p) noexcept {
-      o.unlink_after(p);
+  template<class T2, class Tag2, class U>
+  friend NTD_CONSTEXPR20 typename intrusive_forward_list<T2, Tag2>::size_type erase(intrusive_forward_list<T2, Tag2> &, const U &);
+
+  // An element removed but not yet destroyed, which it is when this goes out of scope.
+  struct deferred {
+    T *t;
+    NTD_CONSTEXPR20 ~deferred() {
+      if (t != nullptr) {
+        owner<T>::dispose(*t);
+      }
     }
   };
+
+  // Removes the elements pred accepts.  The one at `last`, which pred may compare with, leaves
+  // the list in its turn but is destroyed only at the end, as libstdc++'s remove() does.
+  template<class P> NTD_CONSTEXPR20 size_type remove_if_(P pred, const void *last) {
+    deferred d{nullptr};
+    size_type n = 0;
+    link *p = &head_;
+    while (link *c = p->next_) {
+      T *e = cast::value(c);
+      if (pred(*e)) {
+        if (static_cast<const void *>(e) == last) {
+          unlink_after(p);
+          d.t = e;
+        } else {
+          erase_after(p);
+        }
+        ++n;
+      } else {
+        p = c;
+      }
+    }
+    return n;
+  }
 
   // Removes the element after p, returning the link after it.
   NTD_CONSTEXPR20 link *erase_after(link *p) noexcept {
@@ -1066,21 +1078,10 @@ public:
   }
 
   NTD_CONSTEXPR20 size_type remove(const T &value) {
-    return remove_if(equal_to_value{value});
+    return remove_if_(equal_to_value{value}, std::addressof(value));
   }
-  // As intrusive_forward_list::remove_if.
   template<class P> NTD_CONSTEXPR20 size_type remove_if(P pred) {
-    typename std::conditional<owner<T>::owning::value, intrusive_list, unlinker>::type removed;
-    size_type n = 0;
-    for (link *c = end_.next_; c != &end_;) {
-      link *next = c->next_;
-      if (pred(*cast::value(c))) {
-        removed.set_aside(*this, c);
-        ++n;
-      }
-      c = next;
-    }
-    return n;
+    return remove_if_(pred, nullptr);
   }
 
   NTD_CONSTEXPR20 size_type unique() {
@@ -1201,15 +1202,38 @@ private:
     }
   };
 
-  // As intrusive_forward_list's, for the element n.
-  NTD_CONSTEXPR20 void set_aside(intrusive_list &o, link *n) noexcept {
-    splice(cend(), o, const_iterator(n));
-  }
-  struct unlinker {
-    NTD_CONSTEXPR20 void set_aside(intrusive_list &o, link *n) noexcept {
-      o.unlink(n);
+  template<class T2, class Tag2, class U> friend NTD_CONSTEXPR20 typename intrusive_list<T2, Tag2>::size_type erase(intrusive_list<T2, Tag2> &, const U &);
+
+  // As intrusive_forward_list's.
+  struct deferred {
+    T *t;
+    NTD_CONSTEXPR20 ~deferred() {
+      if (t != nullptr) {
+        owner<T>::dispose(*t);
+      }
     }
   };
+
+  // As intrusive_forward_list::remove_if_.
+  template<class P> NTD_CONSTEXPR20 size_type remove_if_(P pred, const void *last) {
+    deferred d{nullptr};
+    size_type n = 0;
+    for (link *c = end_.next_; c != &end_;) {
+      T *e = cast::value(c);
+      if (pred(*e)) {
+        if (static_cast<const void *>(e) == last) {
+          c = unlink(c);
+          d.t = e;
+        } else {
+          c = erase(c);
+        }
+        ++n;
+      } else {
+        c = c->next_;
+      }
+    }
+    return n;
+  }
 
   // Removes n, returning the link after it.
   NTD_CONSTEXPR20 link *erase(link *n) noexcept {
@@ -1390,17 +1414,23 @@ template<class T, class Tag> NTD_CONSTEXPR20 void swap(intrusive_list<T, Tag> &a
 
 template<class T, class Tag, class U>
 NTD_CONSTEXPR20 typename intrusive_forward_list<T, Tag>::size_type erase(intrusive_forward_list<T, Tag> &c, const U &value) {
-  return c.remove_if([&](const T &e) {
-    return e == value;
-  });
+  return c.remove_if_(
+    [&](const T &e) {
+      return e == value;
+    },
+    std::addressof(value)
+  );
 }
 template<class T, class Tag, class P> NTD_CONSTEXPR20 typename intrusive_forward_list<T, Tag>::size_type erase_if(intrusive_forward_list<T, Tag> &c, P pred) {
   return c.remove_if(pred);
 }
 template<class T, class Tag, class U> NTD_CONSTEXPR20 typename intrusive_list<T, Tag>::size_type erase(intrusive_list<T, Tag> &c, const U &value) {
-  return c.remove_if([&](const T &e) {
-    return e == value;
-  });
+  return c.remove_if_(
+    [&](const T &e) {
+      return e == value;
+    },
+    std::addressof(value)
+  );
 }
 template<class T, class Tag, class P> NTD_CONSTEXPR20 typename intrusive_list<T, Tag>::size_type erase_if(intrusive_list<T, Tag> &c, P pred) {
   return c.remove_if(pred);
