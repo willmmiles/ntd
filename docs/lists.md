@@ -1,30 +1,46 @@
 # Lists
 
-`ntd/intrusive_list.h` provides `intrusive_forward_list` and `intrusive_list`. They link objects that the caller owns, so they never allocate and no operation on them can fail. Their API follows C++23's `std::forward_list` and `std::list`, without the operations that construct, copy or destroy elements, and adds the operations an intrusive list needs.
+`ntd/intrusive_list.h` provides `intrusive_forward_list` and `intrusive_list`. They link elements through a hook inside each element, so linking allocates nothing and cannot fail. The element's hook decides whether a list owns its elements. Their API follows C++23's `std::forward_list` and `std::list`, without the operations that construct or copy elements, and adds the operations an intrusive list needs.
 
 ## Hooks
 
 An element joins a list through a hook, a base class that holds the links:
 
 ```cpp
-struct job : ntd::list_hook<> {
+struct connection : ntd::list_hook<> {
+  int fd;
+};
+ntd::intrusive_list<connection> ready;  // links connections the caller owns
+
+struct job : ntd::owning_list_hook<> {
   int id;
 };
-ntd::intrusive_list<job> queue;
+ntd::intrusive_list<job> queue;  // owns its jobs
 ```
 
-`ntd::forward_list_hook<Tag>` serves `intrusive_forward_list<T, Tag>` and holds one pointer. `ntd::list_hook<Tag>` serves `intrusive_list<T, Tag>` and holds two. `Tag` defaults to `void`. An element that can be on several lists at once inherits one hook per list, each with its own `Tag`.
+| Hook | List | Link pointer |
+| --- | --- | --- |
+| `forward_list_hook<Tag>` | `intrusive_forward_list<T, Tag>` | `T *` |
+| `owning_forward_list_hook<Tag, D>` | `intrusive_forward_list<T, Tag>` | `std::unique_ptr<T, D>` |
+| `list_hook<Tag>` | `intrusive_list<T, Tag>` | `T *` |
+| `owning_list_hook<Tag, D>` | `intrusive_list<T, Tag>` | `std::unique_ptr<T, D>` |
+
+The link pointer is the type a list takes elements as and hands them back as, and it decides what the list does with an element it removes. A forward list hook is one pointer in size and a list hook two; an owning hook adds the size of its deleter, which is nothing when the deleter is empty. `Tag` defaults to `void`. An element that can be on several lists at once inherits one hook per list, each with its own `Tag`.
 
 - **Hooks are public base classes, not members.** A list reaches a hook with `static_cast`, inside its member function bodies, so `T` may be incomplete where the list is declared, as when an element holds a list of its own kind. `static_cast` is also a constant expression, where the pointer arithmetic a member hook needs is not. A member hook named as a template argument, `&T::hook`, fails when `T` is incomplete. Before C++17, a base class stops `T` being an aggregate.
-- **An unlinked hook points to itself**, so `is_linked()` costs a comparison and needs no flag, as in AsyncTCP's `ready_fifo`. An element with several hooks names the one it asks, as in `static_cast<ntd::list_hook<by_age> &>(p).is_linked()`.
+- **An owning hook names its deleter.** `D` defaults to `std::default_delete<T>`, so the link pointer is `std::unique_ptr<T>`. A deleter names the element, which may be incomplete there, as in `struct job : ntd::owning_list_hook<void, pool_delete<job>>`. The hook holds the deleter of the `std::unique_ptr` its element arrived in, and hands it back with the element, so each element keeps its own. The hook holds a `D` only while linked, so `D` needs no default constructor.
+- **An element has at most one owning hook**, so no two lists own it. A list whose element inherits two owning hooks fails to compile.
+- **`is_linked()` is O(1)** and needs no flag. An element with several hooks names the one it asks, as in `static_cast<ntd::list_hook<by_age> &>(p).is_linked()`. The current implementation makes an unlinked hook point to itself; that is not part of the contract.
 - **Copying or moving an element does not copy or move its links.** A hook's copy and move constructors make an unlinked hook. Its copy and move assignments leave the target's links untouched, so assigning to a listed element keeps it listed.
-- **An element must be unlinked before it is destroyed.** The hook's destructor checks this with `NTD_ASSERT`. A list declared before its elements is destroyed after them, so the check fails; this includes a global list holding globals from another translation unit at exit.
-- **Linking an element that is already linked is a precondition violation**, checked with `NTD_ASSERT`. Linking a const object or an rvalue does not compile.
+- **An element must be unlinked before it is destroyed.** The hook's destructor checks this with `NTD_ASSERT`. An owning list unlinks an element before destroying it, so the element's other lists must have unlinked it already. A list declared before its elements is destroyed after them, so the check fails; this includes a global list holding globals from another translation unit at exit.
+- **Linking an element that is already linked is a precondition violation**, checked with `NTD_ASSERT`. A non-owning list links only non-const lvalues; an owning list takes only `std::unique_ptr<T, D>` rvalues.
 - **The links are private**, so their names in the element's scope cannot be used by mistake.
 
 ## The lists
 
-A list does not own its elements. Removing an element from a list unlinks it and does nothing else; the caller destroys it, if at all. The destructor, `clear()` and the other operations that remove elements leave each removed hook unlinked.
+A list's link pointer decides what happens to the elements it removes, in `erase()`, `clear()`, `remove()`, `remove_if()`, `unique()`, non-member `erase()` and `erase_if()`, assignment and the destructor. A non-owning list unlinks them and does nothing else; the caller keeps track of what it removes, and destroys it, if at all. An owning list unlinks them and destroys them. No operation takes a disposer.
+
+`pop_front()`, `pop_back()` and `extract()` hand the element back instead: as `T &` from a non-owning list, and as `std::unique_ptr<T, D>` from an owning one. No operation takes or returns a raw pointer that owns its element.
 
 Neither list is a hook, and neither holds one. Each holds a plain link that is in no element: the forward list's head, which `before_begin()` refers to, and the list's sentinel, which `end()` refers to. Iterators hold link pointers and cast to the element only in `operator*` and `operator->`, so nothing is ever cast from the head or the sentinel. Both lists refer to themselves, so they are not trivially relocatable, and moving or swapping one updates the links that point back at it.
 
@@ -34,7 +50,7 @@ Neither list is a hook, and neither holds one. Each holds a plain link that is i
 
 ### Left out
 
-Operations that would construct, copy or destroy elements are absent:
+Operations that would construct or copy elements are absent:
 
 - the constructors that take a count, a value or an `initializer_list`, and the copy constructor and copy assignment;
 - `emplace` and its variants, `resize`, `assign` and `insert` with a count or a value, and every overload that takes an rvalue `T`;
@@ -42,10 +58,12 @@ Operations that would construct, copy or destroy elements are absent:
 
 ### Changed
 
-- **Insertion takes an lvalue, `T &`, and links it.** The range forms link each element the range refers to: the iterator-pair constructor, `assign` and `insert` (`insert_after` on `intrusive_forward_list`), and C++23's `from_range` constructor, `assign_range`, `insert_range` (`insert_range_after`), `prepend_range` and `append_range`. Their iterators must yield `T &`. Each element of the range must be unlinked and appear in it once. `ntd::from_range` is `std::from_range` from C++23; before that, ntd defines its own.
-- **Moves are `noexcept`.** `std::list`'s move constructor is not, so that an implementation may allocate its sentinel; a list with no allocator has nothing to fail, so [CONTRIBUTING.md](../CONTRIBUTING.md)'s `noexcept` rule makes it `noexcept`. Its move assignment and `swap` are `noexcept` when the allocator is always equal, which every list without one is. A moved-from list is empty, and move assignment unlinks the target's elements first.
+- **Insertion takes the link pointer.** A non-owning list takes `T &` and links it. An owning list takes `std::unique_ptr<T, D> &&`, links the element and leaves the pointer null.
+- **The range forms take the link pointer too.** They are the iterator-pair constructor, `assign` and `insert` (`insert_after` on `intrusive_forward_list`), and C++23's `from_range` constructor, `assign_range`, `insert_range` (`insert_range_after`), `prepend_range` and `append_range`. In a non-owning list, their iterators must yield `T &`, and each element of the range must be unlinked and appear in it once. In an owning list, their iterators must yield `std::unique_ptr<T, D> &&`, as `std::make_move_iterator` does, and each pointer must be non-null; the list takes each element as it reads it, leaving the pointer null. `ntd::from_range` is `std::from_range` from C++23; before that, ntd defines its own.
+- **`pop_front()` and `pop_back()` return the element they remove.** `std` returns `void`, because returning a copy would lose the element if the copy threw. Returning `T &`, or moving a `std::unique_ptr`, cannot throw. Callers that ignore the result are unaffected.
+- **Moves are `noexcept`.** `std::list`'s move constructor is not, so that an implementation may allocate its sentinel; a list with no allocator has nothing to fail, so [CONTRIBUTING.md](../CONTRIBUTING.md)'s `noexcept` rule makes it `noexcept`. Its move assignment and `swap` are `noexcept` when the allocator is always equal, which every list without one is. A moved-from list is empty, and move assignment removes the target's elements first.
 
-Everything else is as in std, in every standard: `max_size()`; `remove()`, `remove_if()` and `unique()` returning the number removed, as in C++20; non-member `swap`, `erase` and `erase_if`; `operator==`, with `operator<=>` from C++20 and the ordering operators before it; and the deduction guides from C++17. `remove()` compares elements with `==`, not addresses.
+Everything else is as in std, in every standard: `max_size()`; `remove()`, `remove_if()` and `unique()` returning the number removed, as in C++20; non-member `swap`, `erase` and `erase_if`; `operator==`, with `operator<=>` from C++20 and the ordering operators before it; and the deduction guides from C++17. `remove()` compares elements with `==`, not addresses. An owning list's `remove(value)` destroys the element `value` refers to, if it is one, only after comparing the rest, as libstdc++ does.
 
 ### Added
 
@@ -54,21 +72,16 @@ Everything else is as in std, in every standard: `max_size()`; `remove()`, `remo
 | `hook.is_linked()` | Whether the element is on a list. O(1). |
 | `iterator_to(t)` | The iterator to `t`, which must be on a list of this type. Static, O(1). |
 | `push_back(t)`, `back()`, `append_range(r)` | On `intrusive_forward_list`. |
-| `clear_and_dispose(d)` | Unlinks the first element, calls `d(&t)`, and repeats until the list is empty. |
-| `erase_and_dispose(pos, d)`, `erase_and_dispose(first, last, d)` | On `intrusive_list`. Returns the iterator after. |
-| `erase_after_and_dispose(pos, d)`, `erase_after_and_dispose(first, last, d)` | On `intrusive_forward_list`. |
-| `remove_and_dispose_if(pred, d)`, `unique_and_dispose(d)`, `unique_and_dispose(pred, d)` | As `remove_if()` and `unique()`. Return the number disposed. |
-
-Disposers let callers that own their elements, and the owning lists to come, free elements as they leave. Each element is unlinked, with the list's count and last element updated, before its disposer runs, so a disposer may destroy it, and one that throws leaves the list valid.
-
-The owning lists' `remove(value)` cannot pass `value` to `remove_and_dispose_if()` in a predicate, because `value` may be an element, which would be freed while later elements are still compared with it. They dispose of that element last, as libstdc++ does.
+| `extract(pos)` | On `intrusive_list`. Unlinks the element and returns it as the link pointer. |
+| `extract_after(pos)` | On `intrusive_forward_list`. |
 
 ## Exceptions
 
-The lists call the caller's code in comparisons, predicates and disposers, in `operator==` and the ordering operators, and in the iterators of the range forms. When that code throws:
+The lists call the caller's code in comparisons and predicates, in `operator==` and the ordering operators, and in the iterators of the range forms. As in std, element destructors must not throw. When that code throws:
 
-- **The range forms have no effect.** They link the range into a local list and splice it in once the range is exhausted, so if an iterator throws, the local list's destructor unlinks what it took. The range constructors delegate to the default constructor, so their destructor runs too.
-- **`remove_if()`, `unique()` and the dispose forms** leave the list valid, without the elements already removed.
+- **The range forms of non-owning lists have no effect.** They link the range into a local list and splice it in once the range is exhausted, so if an iterator throws, the local list's destructor unlinks what it took. The range constructors delegate to the default constructor, so their destructor runs too.
+- **The range forms of owning lists keep what they took.** An owning list cannot return an element to a range it has read past, so it links each element into place as it takes it. If an iterator throws, the elements already taken stay in the list, and those not yet reached stay in the range. `assign` removes the list's elements before it reads the range. The range constructors' destructor destroys the elements they took. Callers that need a stronger guarantee pass a range whose iterators do not throw.
+- **`remove_if()` and `unique()`** leave the list valid, without the elements already removed.
 - **`merge()` and `sort()`** move one element at a time, so every element stays on exactly one of the lists involved, each valid. As in `std::list`, the order of the elements is then unspecified.
 
 Every other operation is `noexcept` where its standard counterpart is, and never throws.
@@ -77,10 +90,14 @@ Every other operation is `noexcept` where its standard counterpart is, and never
 
 ## `constexpr`
 
-The default constructors of the lists and the hooks are `constexpr` in every standard, so lists and elements with static storage duration are constant initialized and have no initialization order problem. Everything else is `constexpr` from C++20, where the hook's destructor can be; the tests run in constant evaluation in `native-cxx20` and `native-cxx23`.
+The default constructors of the lists and the hooks are `constexpr` in every standard, so lists and elements with static storage duration are constant initialized and have no initialization order problem. Everything else is `constexpr` from C++20, where the hook's destructor can be, and in owning lists from C++23, where `std::unique_ptr` can be; the tests run in constant evaluation in `native-cxx20` and `native-cxx23`.
+
+## Open questions
+
+- **Shared ownership.** A hook whose link pointer is `std::shared_ptr<T>` is deferred.
 
 ## Tests
 
-`test/test_lists/` is ported from libc++'s tests of `std::forward_list` and `std::list`, and keeps their Apache-2.0 WITH LLVM-exception license, whose text is in `test/test_lists/LICENSE.TXT`. The port holds nodes that convert to and from `int`, so libc++'s checks read unchanged. It leaves out the tests of allocators, and of operations that construct, copy or destroy elements, which wait for `forward_list` and `list`. libc++ lists every splice of up to three elements case by case; the port generates the same cases in loops. Tests that rearrange elements also check the forward list's last element and the list's backward links, which libc++'s tests have no reason to.
+`test/test_lists/` is ported from libc++'s tests of `std::forward_list` and `std::list`, and keeps their Apache-2.0 WITH LLVM-exception license, whose text is in `test/test_lists/LICENSE.TXT`. The port holds nodes that convert to and from `int`, so libc++'s checks read unchanged. It leaves out the tests of allocators, and of operations that construct or copy elements, which wait for `forward_list` and `list`. libc++ lists every splice of up to three elements case by case; the port generates the same cases in loops. Tests that rearrange elements also check the forward list's last element and the list's backward links, which libc++'s tests have no reason to.
 
 `ntd_lists.cpp` tests the hooks, the additions, constant initialization, and the exception guarantees above.

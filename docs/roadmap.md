@@ -49,7 +49,7 @@ Proven code is extracted before new code is designed, so that AsyncTCP can adopt
 
 **`make_shared_nothrow`** and **`make_unique_nothrow`** return a null `shared_ptr` or `unique_ptr` on failure; see [memory.md](memory.md).
 
-**Intrusive lists** do not own their elements; see [lists.md](lists.md). `SimpleIntrusiveList` owns its elements and deletes them on `clear()`; callers that need that use `clear_and_dispose()`. AsyncTCP's `pbuf_ring` is specific to lwIP and stays in AsyncTCP.
+**Intrusive lists** own their elements or not, as each element's hook says; see [lists.md](lists.md). `SimpleIntrusiveList` owns its elements and deletes them on `clear()`; its callers give their elements an owning hook. AsyncTCP's `pbuf_ring` is specific to lwIP and stays in AsyncTCP.
 
 **`malloc_allocator`** is the default allocator, because it provides `reallocate`; whether that stays the default can be revisited.
 
