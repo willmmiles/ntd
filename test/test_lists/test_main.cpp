@@ -8,6 +8,7 @@ void run_forward_list_ops_tests();
 void run_list_tests();
 void run_list_ops_tests();
 void run_ntd_lists_tests();
+void run_ntd_owning_lists_tests();
 
 void setUp() {}
 void tearDown() {}
@@ -19,6 +20,7 @@ static int run_tests() {
   run_list_tests();
   run_list_ops_tests();
   run_ntd_lists_tests();
+  run_ntd_owning_lists_tests();
   return UNITY_END();
 }
 

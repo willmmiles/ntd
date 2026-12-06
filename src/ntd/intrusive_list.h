@@ -2,7 +2,8 @@
 // Copyright 2026 Will Miles
 
 // ntd::intrusive_forward_list and ntd::intrusive_list follow C++23's std::forward_list and
-// std::list, linking elements the caller owns; docs/lists.md lists the differences.
+// std::list, linking elements through a hook that decides whether the list owns them;
+// docs/lists.md lists the differences.
 
 #pragma once
 
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -37,18 +39,22 @@ constexpr from_range_t from_range{};
 
 template<class Tag = void> class forward_list_hook;
 template<class Tag = void> class list_hook;
+template<class Tag = void, class D = void> class owning_forward_list_hook;
+template<class Tag = void, class D = void> class owning_list_hook;
 template<class T, class Tag = void> class intrusive_forward_list;
 template<class T, class Tag = void> class intrusive_list;
 
 namespace detail {
 
+template<class Tag> class forward_list_hook_base;
+template<class Tag> class list_hook_base;
 template<class T, class Hook, bool Const> class list_iterator;
 
 // The links are private, because a hook puts their names into the element's scope.
 class forward_link {
   forward_link *next_;
 
-  template<class> friend class ntd::forward_list_hook;
+  template<class> friend class forward_list_hook_base;
   template<class, class> friend class ntd::intrusive_forward_list;
   template<class, class, bool> friend class list_iterator;
 
@@ -60,7 +66,7 @@ class list_link {
   list_link *next_;
   list_link *prev_;
 
-  template<class> friend class ntd::list_hook;
+  template<class> friend class list_hook_base;
   template<class, class> friend class ntd::intrusive_list;
   template<class, class, bool> friend class list_iterator;
 
@@ -68,17 +74,140 @@ public:
   constexpr list_link(list_link *next, list_link *prev) noexcept : next_(next), prev_(prev) {}
 };
 
-// Hook is the element's base class, so these are static_casts, and T may be incomplete until
+// The links of every hook for Tag, owning or not.  Lists and iterators reach elements through
+// this base, so they need not know which hook T has.  It points to itself while unlinked.  Copies
+// are unlinked, and assigning to it leaves its links alone.
+template<class Tag> class forward_list_hook_base : public forward_link {
+public:
+  using link_type = forward_link;
+
+  constexpr forward_list_hook_base() noexcept : forward_link(this) {}
+  constexpr forward_list_hook_base(const forward_list_hook_base &) noexcept : forward_link(this) {}
+  NTD_CONSTEXPR14 forward_list_hook_base &operator=(const forward_list_hook_base &) noexcept {
+    return *this;
+  }
+  NTD_CONSTEXPR20 ~forward_list_hook_base() {
+    NTD_ASSERT(!is_linked());
+  }
+
+  constexpr bool is_linked() const noexcept {
+    return next_ != this;
+  }
+};
+
+template<class Tag> class list_hook_base : public list_link {
+public:
+  using link_type = list_link;
+
+  constexpr list_hook_base() noexcept : list_link(this, this) {}
+  constexpr list_hook_base(const list_hook_base &) noexcept : list_link(this, this) {}
+  NTD_CONSTEXPR14 list_hook_base &operator=(const list_hook_base &) noexcept {
+    return *this;
+  }
+  NTD_CONSTEXPR20 ~list_hook_base() {
+    NTD_ASSERT(!is_linked());
+  }
+
+  constexpr bool is_linked() const noexcept {
+    return next_ != this;
+  }
+};
+
+// Base is the element's base class, so these are static_casts, and T may be incomplete until
 // they are instantiated.
-template<class T, class Hook> struct hook_cast {
-  using link = typename Hook::link_type;
+template<class T, class Base> struct hook_cast {
+  using link = typename Base::link_type;
   static constexpr T *value(link *l) noexcept {
-    static_assert(std::is_base_of<Hook, T>::value, "T must derive publicly from the list's hook");
-    return static_cast<T *>(static_cast<Hook *>(l));
+    static_assert(std::is_convertible<T *, Base *>::value, "T must derive publicly from one hook for the list's Tag");
+    return static_cast<T *>(static_cast<Base *>(l));
   }
   static constexpr link *to_link(T &t) noexcept {
-    static_assert(std::is_base_of<Hook, T>::value, "T must derive publicly from the list's hook");
-    return &static_cast<Hook &>(t);
+    static_assert(std::is_convertible<T *, Base *>::value, "T must derive publicly from one hook for the list's Tag");
+    // Converting a pointer, not a reference, lets GCC's constant evaluation delete the element
+    // after casting back.
+    return static_cast<Base *>(std::addressof(t));
+  }
+};
+
+// What a list does with the elements it takes in and hands back.  `in` is what insertion takes
+// and `out` what pop_front() and extract() return; dispose() is what removal does.
+template<class T, class Ownership> struct owner;
+
+struct unowned {};
+template<class D> struct unique_ownership {};
+
+template<class T> struct owner<T, unowned> {
+  using owning = std::false_type;
+  using in = T &;
+  using out = T &;
+  static NTD_CONSTEXPR14 T &adopt(T &t) noexcept {
+    return t;
+  }
+  static NTD_CONSTEXPR14 T &release(T &t) noexcept {
+    return t;
+  }
+  static NTD_CONSTEXPR14 void dispose(T &) noexcept {}
+};
+
+// Every owning hook derives from this, so an element with two of them is detected.
+struct owning_hook_base {};
+
+// The deleter an owning hook keeps for its element.  An empty one has no state to keep, so it
+// takes no space and is made anew when the element is handed back.
+template<class D, bool Empty = std::is_void<D>::value || std::is_empty<D>::value> class deleter_slot : public owning_hook_base {
+  D deleter_;
+
+  template<class, class> friend struct owner;
+
+  template<class X> NTD_CONSTEXPR14 void keep_deleter(X &&d) noexcept {
+    deleter_ = std::forward<X>(d);
+  }
+  template<class X> NTD_CONSTEXPR14 X take_deleter() noexcept {
+    return std::move(deleter_);
+  }
+
+public:
+  constexpr deleter_slot() noexcept(std::is_nothrow_default_constructible<D>::value) : deleter_() {}
+  constexpr deleter_slot(const deleter_slot &) noexcept(std::is_nothrow_default_constructible<D>::value) : deleter_() {}
+  NTD_CONSTEXPR14 deleter_slot &operator=(const deleter_slot &) noexcept {
+    return *this;
+  }
+};
+
+template<class D> class deleter_slot<D, true> : public owning_hook_base {
+  template<class, class> friend struct owner;
+
+  template<class X> NTD_CONSTEXPR14 void keep_deleter(X &&) noexcept {}
+  template<class X> constexpr X take_deleter() const noexcept {
+    return X();
+  }
+};
+
+template<class T, class D> struct owner<T, unique_ownership<D>> {
+  static_assert(std::is_convertible<T *, owning_hook_base *>::value, "An element may have only one owning hook");
+
+  using owning = std::true_type;
+  using deleter_type = typename std::conditional<std::is_void<D>::value, std::default_delete<T>, D>::type;
+  using pointer = std::unique_ptr<T, deleter_type>;
+  using in = pointer &&;
+  using out = pointer;
+
+  static NTD_CONSTEXPR20 T &adopt(pointer &&p) noexcept {
+    NTD_ASSERT(p != nullptr);
+    slot(*p).keep_deleter(std::move(p.get_deleter()));
+    return *p.release();
+  }
+  static NTD_CONSTEXPR20 pointer release(T &t) noexcept {
+    return pointer(&t, slot(t).template take_deleter<deleter_type>());
+  }
+  // The element is released first, so its deleter is not inside it when it runs.
+  static NTD_CONSTEXPR20 void dispose(T &t) noexcept {
+    release(t);
+  }
+
+private:
+  static NTD_CONSTEXPR14 deleter_slot<D> &slot(T &t) noexcept {
+    return t;
   }
 };
 
@@ -148,10 +277,6 @@ struct less {
   }
 };
 
-struct no_dispose {
-  template<class P> NTD_CONSTEXPR14 void operator()(P) const noexcept {}
-};
-
 template<class It> NTD_CONSTEXPR14 bool range_equal(It a, It ae, It b, It be) {
   for (; a != ae && b != be; ++a, ++b) {
     if (!(*a == *b)) {
@@ -212,51 +337,49 @@ template<class R> NTD_CONSTEXPR20 auto range_end(R &r) -> decltype(std::end(r)) 
 
 }  // namespace detail
 
-// Base class for elements of intrusive_forward_list<T, Tag>.  It points to itself while unlinked.
-// Copies and moves are unlinked, and assigning to a hook leaves its links alone.
-template<class Tag> class forward_list_hook : public detail::forward_link {
-public:
-  using link_type = detail::forward_link;
+// Base class for elements of intrusive_forward_list<T, Tag> that the list does not own.
+template<class Tag> class forward_list_hook : public detail::forward_list_hook_base<Tag> {};
 
-  constexpr forward_list_hook() noexcept : forward_link(this) {}
-  constexpr forward_list_hook(const forward_list_hook &) noexcept : forward_link(this) {}
-  NTD_CONSTEXPR14 forward_list_hook &operator=(const forward_list_hook &) noexcept {
-    return *this;
-  }
-  NTD_CONSTEXPR20 ~forward_list_hook() {
-    NTD_ASSERT(!is_linked());
-  }
+// Base class for elements of intrusive_list<T, Tag> that the list does not own.
+template<class Tag> class list_hook : public detail::list_hook_base<Tag> {};
 
-  constexpr bool is_linked() const noexcept {
-    return next_ != this;
-  }
+// Base class for elements that intrusive_forward_list<T, Tag> owns, deleting them with D, or
+// with std::default_delete<T> when D is void.
+template<class Tag, class D> class owning_forward_list_hook : public detail::forward_list_hook_base<Tag>, public detail::deleter_slot<D> {};
+
+// Base class for elements that intrusive_list<T, Tag> owns; as owning_forward_list_hook.
+template<class Tag, class D> class owning_list_hook : public detail::list_hook_base<Tag>, public detail::deleter_slot<D> {};
+
+namespace detail {
+
+// The ownership of T's hook for Tag.  Overload resolution needs T complete, so lists name these
+// only inside member templates and member function bodies.  A T with no hook for Tag cannot be
+// linked, but an empty list of it can still be made and destroyed.
+template<class Tag> unowned forward_ownership(...);
+template<class Tag> unowned forward_ownership(forward_list_hook<Tag> *);
+template<class Tag, class D> unique_ownership<D> forward_ownership(owning_forward_list_hook<Tag, D> *);
+template<class Tag> unowned list_ownership(...);
+template<class Tag> unowned list_ownership(list_hook<Tag> *);
+template<class Tag, class D> unique_ownership<D> list_ownership(owning_list_hook<Tag, D> *);
+
+// The element type of a range of link pointers, for the deduction guides.
+template<class V> struct range_element {
+  using type = V;
+};
+template<class T, class D> struct range_element<std::unique_ptr<T, D>> {
+  using type = T;
 };
 
-// Base class for elements of intrusive_list<T, Tag>; as forward_list_hook.
-template<class Tag> class list_hook : public detail::list_link {
-public:
-  using link_type = detail::list_link;
+}  // namespace detail
 
-  constexpr list_hook() noexcept : list_link(this, this) {}
-  constexpr list_hook(const list_hook &) noexcept : list_link(this, this) {}
-  NTD_CONSTEXPR14 list_hook &operator=(const list_hook &) noexcept {
-    return *this;
-  }
-  NTD_CONSTEXPR20 ~list_hook() {
-    NTD_ASSERT(!is_linked());
-  }
-
-  constexpr bool is_linked() const noexcept {
-    return next_ != this;
-  }
-};
-
-// A singly linked list of elements deriving from forward_list_hook<Tag>.  It holds the first
+// A singly linked list of elements deriving from a forward list hook for Tag.  It holds the first
 // link and the last element, which is the head link while the list is empty.
 template<class T, class Tag> class intrusive_forward_list {
-  using hook = forward_list_hook<Tag>;
+  using base = detail::forward_list_hook_base<Tag>;
   using link = detail::forward_link;
-  using cast = detail::hook_cast<T, hook>;
+  using cast = detail::hook_cast<T, base>;
+  // U defers the lookup until T is complete; naming it while T is incomplete is an error.
+  template<class U> using owner = detail::owner<T, decltype((void)sizeof(U), detail::forward_ownership<Tag>(static_cast<U *>(nullptr)))>;
 
 public:
   using value_type = T;
@@ -266,8 +389,8 @@ public:
   using const_pointer = const T *;
   using size_type = std::size_t;
   using difference_type = std::ptrdiff_t;
-  using iterator = detail::list_iterator<T, hook, false>;
-  using const_iterator = detail::list_iterator<T, hook, true>;
+  using iterator = detail::list_iterator<T, base, false>;
+  using const_iterator = detail::list_iterator<T, base, true>;
 
   constexpr intrusive_forward_list() noexcept : head_(nullptr), tail_(&head_) {}
   template<class It> NTD_CONSTEXPR20 intrusive_forward_list(It first, It last) : intrusive_forward_list() {
@@ -285,11 +408,11 @@ public:
   }
 
   intrusive_forward_list &operator=(const intrusive_forward_list &) = delete;
+  // o may belong to one of this list's elements, so its elements move out before clear().
   NTD_CONSTEXPR20 intrusive_forward_list &operator=(intrusive_forward_list &&o) noexcept {
-    if (this != &o) {
-      clear();
-      take(o);
-    }
+    intrusive_forward_list t(std::move(o));
+    clear();
+    take(t);
     return *this;
   }
   template<class It> NTD_CONSTEXPR20 void assign(It first, It last) {
@@ -353,37 +476,28 @@ public:
     return *cast::value(tail_);
   }
 
-  NTD_CONSTEXPR20 void push_front(T &t) {
-    insert_after(cbefore_begin(), t);
+  // Insertion takes the hook's link pointer: T & for a list that does not own its elements, and
+  // std::unique_ptr<T, D> && for one that does.
+  template<class U = T> NTD_CONSTEXPR20 void push_front(typename owner<U>::in t) {
+    insert_after<U>(cbefore_begin(), std::forward<typename owner<U>::in>(t));
   }
-  void push_front(T &&) = delete;
-  NTD_CONSTEXPR20 void push_back(T &t) {
-    insert_after(const_iterator(tail_), t);
+  template<class U = T> NTD_CONSTEXPR20 void push_back(typename owner<U>::in t) {
+    insert_after<U>(const_iterator(tail_), std::forward<typename owner<U>::in>(t));
   }
-  void push_back(T &&) = delete;
   template<class R> NTD_CONSTEXPR20 void prepend_range(R &&r) {
     insert_range_after(cbefore_begin(), r);
   }
   template<class R> NTD_CONSTEXPR20 void append_range(R &&r) {
     insert_range_after(const_iterator(tail_), r);
   }
-  NTD_CONSTEXPR20 void pop_front() {
+  template<class U = T> NTD_CONSTEXPR20 typename owner<U>::out pop_front() {
     NTD_ASSERT(!empty());
-    erase_after(cbefore_begin());
+    return owner<U>::release(unlink_after(&head_));
   }
 
-  NTD_CONSTEXPR20 iterator insert_after(const_iterator pos, T &t) {
-    link *p = pos.p_;
-    link *n = cast::to_link(t);
-    NTD_ASSERT(n->next_ == n);
-    n->next_ = p->next_;
-    p->next_ = n;
-    if (tail_ == p) {
-      tail_ = n;
-    }
-    return iterator(n);
+  template<class U = T> NTD_CONSTEXPR20 iterator insert_after(const_iterator pos, typename owner<U>::in t) {
+    return iterator(link_after(pos.p_, owner<U>::adopt(std::forward<typename owner<U>::in>(t))));
   }
-  iterator insert_after(const_iterator, T &&) = delete;
   template<class It> NTD_CONSTEXPR20 iterator insert_after(const_iterator pos, It first, It last) {
     return insert_after_(pos, first, last);
   }
@@ -392,28 +506,18 @@ public:
   }
 
   NTD_CONSTEXPR20 iterator erase_after(const_iterator pos) {
-    return erase_after_and_dispose(pos, detail::no_dispose());
-  }
-  NTD_CONSTEXPR20 iterator erase_after(const_iterator first, const_iterator last) {
-    return erase_after_and_dispose(first, last, detail::no_dispose());
-  }
-  template<class D> NTD_CONSTEXPR20 iterator erase_after_and_dispose(const_iterator pos, D d) {
     link *p = pos.p_;
-    link *n = p->next_;
-    NTD_ASSERT(n != nullptr);
-    p->next_ = n->next_;
-    if (tail_ == n) {
-      tail_ = p;
-    }
-    n->next_ = n;
-    d(cast::value(n));
+    owner<T>::dispose(unlink_after(p));
     return iterator(p->next_);
   }
-  template<class D> NTD_CONSTEXPR20 iterator erase_after_and_dispose(const_iterator first, const_iterator last, D d) {
+  NTD_CONSTEXPR20 iterator erase_after(const_iterator first, const_iterator last) {
     while (first != last && first.p_->next_ != last.p_) {
-      erase_after_and_dispose(first, d);
+      erase_after(first);
     }
     return iterator(last.p_);
+  }
+  template<class U = T> NTD_CONSTEXPR20 typename owner<U>::out extract_after(const_iterator pos) {
+    return owner<U>::release(unlink_after(pos.p_));
   }
 
   NTD_CONSTEXPR20 void swap(intrusive_forward_list &o) noexcept {
@@ -423,18 +527,7 @@ public:
   }
 
   NTD_CONSTEXPR20 void clear() noexcept {
-    for (link *p = head_.next_; p != nullptr;) {
-      link *n = p->next_;
-      p->next_ = p;
-      p = n;
-    }
-    head_.next_ = nullptr;
-    tail_ = &head_;
-  }
-  template<class D> NTD_CONSTEXPR20 void clear_and_dispose(D d) {
-    while (!empty()) {
-      erase_after_and_dispose(cbefore_begin(), d);
-    }
+    clear_(typename owner<T>::owning());
   }
 
   NTD_CONSTEXPR20 void splice_after(const_iterator pos, intrusive_forward_list &o) {
@@ -503,17 +596,17 @@ public:
   }
 
   NTD_CONSTEXPR20 size_type remove(const T &value) {
-    return remove_and_dispose_if(equal_to_value{value}, detail::no_dispose());
+    return remove_if(equal_to_value{value});
   }
+  // An owning list keeps the elements it removes in a local list, destroying none until the last
+  // comparison, as the predicate may refer to one of them.
   template<class P> NTD_CONSTEXPR20 size_type remove_if(P pred) {
-    return remove_and_dispose_if(pred, detail::no_dispose());
-  }
-  template<class P, class D> NTD_CONSTEXPR20 size_type remove_and_dispose_if(P pred, D d) {
+    intrusive_forward_list removed;
     size_type n = 0;
     link *p = &head_;
     while (link *c = p->next_) {
       if (pred(*cast::value(c))) {
-        erase_after_and_dispose(const_iterator(p), d);
+        removed.set_aside_after(*this, p, typename owner<T>::owning());
         ++n;
       } else {
         p = c;
@@ -523,16 +616,10 @@ public:
   }
 
   NTD_CONSTEXPR20 size_type unique() {
-    return unique_and_dispose(detail::equal_to(), detail::no_dispose());
-  }
-  template<class P> NTD_CONSTEXPR20 size_type unique(P pred) {
-    return unique_and_dispose(pred, detail::no_dispose());
-  }
-  template<class D> NTD_CONSTEXPR20 size_type unique_and_dispose(D d) {
-    return unique_and_dispose(detail::equal_to(), d);
+    return unique(detail::equal_to());
   }
   // Compares each element with the first of its group.
-  template<class P, class D> NTD_CONSTEXPR20 size_type unique_and_dispose(P pred, D d) {
+  template<class P> NTD_CONSTEXPR20 size_type unique(P pred) {
     size_type n = 0;
     link *r = head_.next_;
     if (r == nullptr) {
@@ -540,7 +627,7 @@ public:
     }
     while (link *c = r->next_) {
       if (pred(*cast::value(r), *cast::value(c))) {
-        erase_after_and_dispose(const_iterator(r), d);
+        erase_after(const_iterator(r));
         ++n;
       } else {
         r = c;
@@ -661,9 +748,58 @@ private:
     o.tail_ = &o.head_;
   }
 
+  // Removes the element after p from o into this list, or only unlinks it if not owning.
+  NTD_CONSTEXPR20 void set_aside_after(intrusive_forward_list &o, link *p, std::true_type) noexcept {
+    splice_after(const_iterator(tail_), o, const_iterator(p));
+  }
+  NTD_CONSTEXPR20 void set_aside_after(intrusive_forward_list &o, link *p, std::false_type) noexcept {
+    o.unlink_after(p);
+  }
+
+  NTD_CONSTEXPR20 link *link_after(link *p, T &t) noexcept {
+    link *n = cast::to_link(t);
+    NTD_ASSERT(n->next_ == n);
+    n->next_ = p->next_;
+    p->next_ = n;
+    if (tail_ == p) {
+      tail_ = n;
+    }
+    return n;
+  }
+
+  NTD_CONSTEXPR20 T &unlink_after(link *p) noexcept {
+    link *n = p->next_;
+    NTD_ASSERT(n != nullptr);
+    p->next_ = n->next_;
+    if (tail_ == n) {
+      tail_ = p;
+    }
+    n->next_ = n;
+    return *cast::value(n);
+  }
+
+  NTD_CONSTEXPR20 void clear_(std::false_type) noexcept {
+    for (link *p = head_.next_; p != nullptr;) {
+      link *n = p->next_;
+      p->next_ = p;
+      p = n;
+    }
+    head_.next_ = nullptr;
+    tail_ = &head_;
+  }
+  // Each element leaves the list before it is destroyed.
+  NTD_CONSTEXPR20 void clear_(std::true_type) noexcept {
+    while (!empty()) {
+      owner<T>::dispose(unlink_after(&head_));
+    }
+  }
+
+  template<class It, class S> NTD_CONSTEXPR20 iterator insert_after_(const_iterator pos, It first, S last) {
+    return insert_after_(pos, first, last, typename owner<T>::owning());
+  }
   // Links the range into a local list first, so an iterator that throws leaves this list unchanged
   // and the local list unlinks what it holds.
-  template<class It, class S> NTD_CONSTEXPR20 iterator insert_after_(const_iterator pos, It first, S last) {
+  template<class It, class S> NTD_CONSTEXPR20 iterator insert_after_(const_iterator pos, It first, S last, std::false_type) {
     intrusive_forward_list t;
     for (; first != last; ++first) {
       t.push_back(*first);
@@ -675,17 +811,26 @@ private:
     splice_after(pos, t);
     return iterator(e);
   }
+  // Links each element as it is taken, since one taken from the range cannot be put back.
+  template<class It, class S> NTD_CONSTEXPR20 iterator insert_after_(const_iterator pos, It first, S last, std::true_type) {
+    link *p = pos.p_;
+    for (; first != last; ++first) {
+      p = link_after(p, owner<T>::adopt(*first));
+    }
+    return iterator(p);
+  }
 
   link head_;
   link *tail_;
 };
 
-// A doubly linked list of elements deriving from list_hook<Tag>, circular through a sentinel
+// A doubly linked list of elements deriving from a list hook for Tag, circular through a sentinel
 // link held in the list.
 template<class T, class Tag> class intrusive_list {
-  using hook = list_hook<Tag>;
+  using base = detail::list_hook_base<Tag>;
   using link = detail::list_link;
-  using cast = detail::hook_cast<T, hook>;
+  using cast = detail::hook_cast<T, base>;
+  template<class U> using owner = detail::owner<T, decltype((void)sizeof(U), detail::list_ownership<Tag>(static_cast<U *>(nullptr)))>;
 
 public:
   using value_type = T;
@@ -695,8 +840,8 @@ public:
   using const_pointer = const T *;
   using size_type = std::size_t;
   using difference_type = std::ptrdiff_t;
-  using iterator = detail::list_iterator<T, hook, false>;
-  using const_iterator = detail::list_iterator<T, hook, true>;
+  using iterator = detail::list_iterator<T, base, false>;
+  using const_iterator = detail::list_iterator<T, base, true>;
   using reverse_iterator = std::reverse_iterator<iterator>;
   using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
@@ -716,11 +861,11 @@ public:
   }
 
   intrusive_list &operator=(const intrusive_list &) = delete;
+  // o may belong to one of this list's elements, so its elements move out before clear().
   NTD_CONSTEXPR20 intrusive_list &operator=(intrusive_list &&o) noexcept {
-    if (this != &o) {
-      clear();
-      take(o);
-    }
+    intrusive_list t(std::move(o));
+    clear();
+    take(t);
     return *this;
   }
   template<class It> NTD_CONSTEXPR20 void assign(It first, It last) {
@@ -796,41 +941,31 @@ public:
     return *cast::value(end_.prev_);
   }
 
-  NTD_CONSTEXPR20 void push_front(T &t) {
-    insert(cbegin(), t);
+  // Insertion takes the hook's link pointer, as in intrusive_forward_list.
+  template<class U = T> NTD_CONSTEXPR20 void push_front(typename owner<U>::in t) {
+    insert<U>(cbegin(), std::forward<typename owner<U>::in>(t));
   }
-  void push_front(T &&) = delete;
-  NTD_CONSTEXPR20 void push_back(T &t) {
-    insert(cend(), t);
+  template<class U = T> NTD_CONSTEXPR20 void push_back(typename owner<U>::in t) {
+    insert<U>(cend(), std::forward<typename owner<U>::in>(t));
   }
-  void push_back(T &&) = delete;
   template<class R> NTD_CONSTEXPR20 void prepend_range(R &&r) {
     insert_range(cbegin(), r);
   }
   template<class R> NTD_CONSTEXPR20 void append_range(R &&r) {
     insert_range(cend(), r);
   }
-  NTD_CONSTEXPR20 void pop_front() {
+  template<class U = T> NTD_CONSTEXPR20 typename owner<U>::out pop_front() {
     NTD_ASSERT(!empty());
-    erase(cbegin());
+    return owner<U>::release(unlink(end_.next_));
   }
-  NTD_CONSTEXPR20 void pop_back() {
+  template<class U = T> NTD_CONSTEXPR20 typename owner<U>::out pop_back() {
     NTD_ASSERT(!empty());
-    erase(const_iterator(end_.prev_));
+    return owner<U>::release(unlink(end_.prev_));
   }
 
-  NTD_CONSTEXPR20 iterator insert(const_iterator pos, T &t) {
-    link *p = pos.p_;
-    link *n = cast::to_link(t);
-    NTD_ASSERT(n->next_ == n);
-    n->next_ = p;
-    n->prev_ = p->prev_;
-    p->prev_->next_ = n;
-    p->prev_ = n;
-    ++size_;
-    return iterator(n);
+  template<class U = T> NTD_CONSTEXPR20 iterator insert(const_iterator pos, typename owner<U>::in t) {
+    return iterator(link_before(pos.p_, owner<U>::adopt(std::forward<typename owner<U>::in>(t))));
   }
-  iterator insert(const_iterator, T &&) = delete;
   template<class It> NTD_CONSTEXPR20 iterator insert(const_iterator pos, It first, It last) {
     return insert_(pos, first, last);
   }
@@ -839,27 +974,18 @@ public:
   }
 
   NTD_CONSTEXPR20 iterator erase(const_iterator pos) {
-    return erase_and_dispose(pos, detail::no_dispose());
-  }
-  NTD_CONSTEXPR20 iterator erase(const_iterator first, const_iterator last) {
-    return erase_and_dispose(first, last, detail::no_dispose());
-  }
-  template<class D> NTD_CONSTEXPR20 iterator erase_and_dispose(const_iterator pos, D d) {
-    link *n = pos.p_;
-    NTD_ASSERT(n != &end_);
-    link *next = n->next_;
-    unlink(n);
-    n->next_ = n;
-    n->prev_ = n;
-    --size_;
-    d(cast::value(n));
+    link *next = pos.p_->next_;
+    owner<T>::dispose(unlink(pos.p_));
     return iterator(next);
   }
-  template<class D> NTD_CONSTEXPR20 iterator erase_and_dispose(const_iterator first, const_iterator last, D d) {
+  NTD_CONSTEXPR20 iterator erase(const_iterator first, const_iterator last) {
     while (first != last) {
-      first = erase_and_dispose(first, d);
+      first = erase(first);
     }
     return iterator(last.p_);
+  }
+  template<class U = T> NTD_CONSTEXPR20 typename owner<U>::out extract(const_iterator pos) {
+    return owner<U>::release(unlink(pos.p_));
   }
 
   NTD_CONSTEXPR20 void swap(intrusive_list &o) noexcept {
@@ -869,20 +995,7 @@ public:
   }
 
   NTD_CONSTEXPR20 void clear() noexcept {
-    for (link *p = end_.next_; p != &end_;) {
-      link *n = p->next_;
-      p->next_ = p;
-      p->prev_ = p;
-      p = n;
-    }
-    end_.next_ = &end_;
-    end_.prev_ = &end_;
-    size_ = 0;
-  }
-  template<class D> NTD_CONSTEXPR20 void clear_and_dispose(D d) {
-    while (!empty()) {
-      erase_and_dispose(cbegin(), d);
-    }
+    clear_(typename owner<T>::owning());
   }
 
   NTD_CONSTEXPR20 void splice(const_iterator pos, intrusive_list &o) {
@@ -919,17 +1032,16 @@ public:
   }
 
   NTD_CONSTEXPR20 size_type remove(const T &value) {
-    return remove_and_dispose_if(equal_to_value{value}, detail::no_dispose());
+    return remove_if(equal_to_value{value});
   }
+  // As intrusive_forward_list::remove_if.
   template<class P> NTD_CONSTEXPR20 size_type remove_if(P pred) {
-    return remove_and_dispose_if(pred, detail::no_dispose());
-  }
-  template<class P, class D> NTD_CONSTEXPR20 size_type remove_and_dispose_if(P pred, D d) {
+    intrusive_list removed;
     size_type n = 0;
     for (link *c = end_.next_; c != &end_;) {
       link *next = c->next_;
       if (pred(*cast::value(c))) {
-        erase_and_dispose(const_iterator(c), d);
+        removed.set_aside(*this, c, typename owner<T>::owning());
         ++n;
       }
       c = next;
@@ -938,16 +1050,10 @@ public:
   }
 
   NTD_CONSTEXPR20 size_type unique() {
-    return unique_and_dispose(detail::equal_to(), detail::no_dispose());
-  }
-  template<class P> NTD_CONSTEXPR20 size_type unique(P pred) {
-    return unique_and_dispose(pred, detail::no_dispose());
-  }
-  template<class D> NTD_CONSTEXPR20 size_type unique_and_dispose(D d) {
-    return unique_and_dispose(detail::equal_to(), d);
+    return unique(detail::equal_to());
   }
   // Compares each element with the first of its group.
-  template<class P, class D> NTD_CONSTEXPR20 size_type unique_and_dispose(P pred, D d) {
+  template<class P> NTD_CONSTEXPR20 size_type unique(P pred) {
     size_type n = 0;
     link *r = end_.next_;
     if (r == &end_) {
@@ -956,7 +1062,7 @@ public:
     for (link *c = r->next_; c != &end_;) {
       link *next = c->next_;
       if (pred(*cast::value(r), *cast::value(c))) {
-        erase_and_dispose(const_iterator(c), d);
+        erase(const_iterator(c));
         ++n;
       } else {
         r = c;
@@ -1061,9 +1167,51 @@ private:
     }
   };
 
-  static NTD_CONSTEXPR20 void unlink(link *n) noexcept {
+  // As intrusive_forward_list::set_aside_after, for the element n.
+  NTD_CONSTEXPR20 void set_aside(intrusive_list &o, link *n, std::true_type) noexcept {
+    splice(cend(), o, const_iterator(n));
+  }
+  NTD_CONSTEXPR20 void set_aside(intrusive_list &o, link *n, std::false_type) noexcept {
+    o.unlink(n);
+  }
+
+  NTD_CONSTEXPR20 link *link_before(link *p, T &t) noexcept {
+    link *n = cast::to_link(t);
+    NTD_ASSERT(n->next_ == n);
+    n->next_ = p;
+    n->prev_ = p->prev_;
+    p->prev_->next_ = n;
+    p->prev_ = n;
+    ++size_;
+    return n;
+  }
+
+  NTD_CONSTEXPR20 T &unlink(link *n) noexcept {
+    NTD_ASSERT(n != &end_);
     n->prev_->next_ = n->next_;
     n->next_->prev_ = n->prev_;
+    n->next_ = n;
+    n->prev_ = n;
+    --size_;
+    return *cast::value(n);
+  }
+
+  NTD_CONSTEXPR20 void clear_(std::false_type) noexcept {
+    for (link *p = end_.next_; p != &end_;) {
+      link *n = p->next_;
+      p->next_ = p;
+      p->prev_ = p;
+      p = n;
+    }
+    end_.next_ = &end_;
+    end_.prev_ = &end_;
+    size_ = 0;
+  }
+  // Each element leaves the list before it is destroyed.
+  NTD_CONSTEXPR20 void clear_(std::true_type) noexcept {
+    while (!empty()) {
+      owner<T>::dispose(unlink(end_.next_));
+    }
   }
 
   // Moves [f, l) before p, which is not in that range.
@@ -1097,6 +1245,9 @@ private:
 
   // As intrusive_forward_list::insert_after_.
   template<class It, class S> NTD_CONSTEXPR20 iterator insert_(const_iterator pos, It first, S last) {
+    return insert_(pos, first, last, typename owner<T>::owning());
+  }
+  template<class It, class S> NTD_CONSTEXPR20 iterator insert_(const_iterator pos, It first, S last, std::false_type) {
     intrusive_list t;
     for (; first != last; ++first) {
       t.push_back(*first);
@@ -1105,17 +1256,31 @@ private:
     splice(pos, t);
     return r;
   }
+  template<class It, class S> NTD_CONSTEXPR20 iterator insert_(const_iterator pos, It first, S last, std::true_type) {
+    link *f = pos.p_;
+    for (; first != last; ++first) {
+      link *n = link_before(pos.p_, owner<T>::adopt(*first));
+      if (f == pos.p_) {
+        f = n;
+      }
+    }
+    return iterator(f);
+  }
 
   link end_;
   size_type size_;
 };
 
 #if __cpp_deduction_guides >= 201703L
-template<class It> intrusive_forward_list(It, It) -> intrusive_forward_list<typename std::iterator_traits<It>::value_type>;
-template<class It> intrusive_list(It, It) -> intrusive_list<typename std::iterator_traits<It>::value_type>;
+template<class It>
+intrusive_forward_list(It, It) -> intrusive_forward_list<typename detail::range_element<typename std::iterator_traits<It>::value_type>::type>;
+template<class It> intrusive_list(It, It) -> intrusive_list<typename detail::range_element<typename std::iterator_traits<It>::value_type>::type>;
 template<class R>
-intrusive_forward_list(from_range_t, R &&) -> intrusive_forward_list<typename std::remove_reference<decltype(*std::begin(std::declval<R &>()))>::type>;
-template<class R> intrusive_list(from_range_t, R &&) -> intrusive_list<typename std::remove_reference<decltype(*std::begin(std::declval<R &>()))>::type>;
+intrusive_forward_list(from_range_t, R &&)
+  -> intrusive_forward_list<typename detail::range_element<typename std::remove_reference<decltype(*std::begin(std::declval<R &>()))>::type>::type>;
+template<class R>
+intrusive_list(from_range_t, R &&)
+  -> intrusive_list<typename detail::range_element<typename std::remove_reference<decltype(*std::begin(std::declval<R &>()))>::type>::type>;
 #endif
 
 template<class T, class Tag> NTD_CONSTEXPR20 bool operator==(const intrusive_forward_list<T, Tag> &a, const intrusive_forward_list<T, Tag> &b) {

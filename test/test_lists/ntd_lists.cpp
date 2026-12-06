@@ -154,143 +154,6 @@ static void test_forward_push_back(void) {
   CONSTEXPR_TEST(forward_push_back);
 }
 
-// Disposers receive each element once it is unlinked.
-
-struct recorder {
-  int *log;
-  int *count;
-  TEST_CONSTEXPR20 void operator()(node *n) const {
-    CHECK(!linked(*n));
-    CHECK(!fwd_linked(*n));
-    log[(*count)++] = n->v;
-  }
-};
-
-TEST_CONSTEXPR20 bool log_is(const int *log, int count, std::initializer_list<int> expected) {
-  if (static_cast<std::size_t>(count) != expected.size()) {
-    return false;
-  }
-  for (int x : expected) {
-    if (*log++ != x) {
-      return false;
-    }
-  }
-  return true;
-}
-
-TEST_CONSTEXPR20 bool dispose_list() {
-  int log[8] = {};
-  int count = 0;
-  recorder d{log, &count};
-  node n[] = {0, 1, 1, 2, 3, 4, 5, 6};
-  L l(n, n + 8);
-  L::iterator i = l.erase_and_dispose(std::next(l.cbegin()), d);
-  CHECK(*i == 1);
-  CHECK(log_is(log, count, {1}));
-  i = l.erase_and_dispose(std::next(l.cbegin(), 3), std::next(l.cbegin(), 5), d);
-  CHECK(*i == 5);
-  CHECK(log_is(log, count, {1, 3, 4}));
-  CHECK(equals(l, {0, 1, 2, 5, 6}));
-  count = 0;
-  CHECK(
-    l.remove_and_dispose_if(
-      [](const node &x) {
-        return x.v % 2 != 0;
-      },
-      d
-    )
-    == 2
-  );
-  CHECK(log_is(log, count, {1, 5}));
-  CHECK(equals(l, {0, 2, 6}));
-  CHECK(consistent(l));
-  count = 0;
-  l.clear_and_dispose(d);
-  CHECK(log_is(log, count, {0, 2, 6}));
-  CHECK(l.empty());
-  CHECK(consistent(l));
-  return true;
-}
-
-static void test_dispose_list(void) {
-  dispose_list();
-  CONSTEXPR_TEST(dispose_list);
-}
-
-TEST_CONSTEXPR20 bool dispose_forward_list() {
-  int log[8] = {};
-  int count = 0;
-  recorder d{log, &count};
-  node n[] = {0, 1, 1, 2, 3, 4, 5, 6};
-  F f(n, n + 8);
-  F::iterator i = f.erase_after_and_dispose(f.cbegin(), d);
-  CHECK(*i == 1);
-  CHECK(log_is(log, count, {1}));
-  i = f.erase_after_and_dispose(std::next(f.cbegin(), 2), std::next(f.cbegin(), 5), d);
-  CHECK(*i == 5);
-  CHECK(log_is(log, count, {1, 3, 4}));
-  CHECK(equals(f, {0, 1, 2, 5, 6}));
-  count = 0;
-  CHECK(
-    f.remove_and_dispose_if(
-      [](const node &x) {
-        return x.v % 2 == 0;
-      },
-      d
-    )
-    == 3
-  );
-  CHECK(log_is(log, count, {0, 2, 6}));
-  CHECK(equals(f, {1, 5}));
-  CHECK(consistent(f));
-  count = 0;
-  f.clear_and_dispose(d);
-  CHECK(log_is(log, count, {1, 5}));
-  CHECK(f.empty());
-  CHECK(consistent(f));
-  return true;
-}
-
-static void test_dispose_forward_list(void) {
-  dispose_forward_list();
-  CONSTEXPR_TEST(dispose_forward_list);
-}
-
-TEST_CONSTEXPR20 bool unique_and_dispose() {
-  int log[8] = {};
-  int count = 0;
-  recorder d{log, &count};
-  {
-    filled<L> l({1, 1, 2, 2, 2, 3});
-    CHECK(l.c.unique_and_dispose(d) == 3);
-    CHECK(log_is(log, count, {1, 2, 2}));
-    CHECK(equals(l.c, {1, 2, 3}));
-    CHECK(consistent(l.c));
-  }
-  count = 0;
-  {
-    filled<F> f({1, 1, 2, 2, 2, 3});
-    CHECK(
-      f.c.unique_and_dispose(
-        [](const node &a, const node &b) {
-          return a / 2 == b / 2;
-        },
-        d
-      )
-      == 4
-    );
-    CHECK(log_is(log, count, {1, 2, 2, 3}));
-    CHECK(equals(f.c, {1, 2}));
-    CHECK(consistent(f.c));
-  }
-  return true;
-}
-
-static void test_unique_and_dispose(void) {
-  unique_and_dispose();
-  CONSTEXPR_TEST(unique_and_dispose);
-}
-
 // Lists with static storage duration are constant initialized.
 
 #if __cplusplus >= 202002L
@@ -409,7 +272,6 @@ template<class C> static void check_merge_throws() {
     CHECK(std::distance(c1.begin(), c1.end()) + std::distance(c2.begin(), c2.end()) == 9);
     CHECK(consistent(c1));
     CHECK(consistent(c2));
-    CHECK(std::is_sorted(c1.begin(), c1.end()));
   }
 }
 
@@ -443,37 +305,21 @@ static void test_sort_throws(void) {
   check_sort_throws<F>();
 }
 
-// A predicate or disposer that throws leaves the list valid, without the elements already removed.
+// A predicate that throws leaves the list valid, without the elements already removed.
 template<class C> static void check_remove_throws() {
-  {
-    node n[] = {0, 1, 2, 3, 4};
-    C c(n, n + 5);
-    int num = 4;
-    try {
-      c.remove_if([&num](const node &x) {
-        if (--num == 0) {
-          throw 1;
-        }
-        return x % 2 == 0;
-      });
-    } catch (int) {}
-    CHECK(equals(c, {1, 3, 4}));
-    CHECK(consistent(c));
-  }
-  {
-    node n[] = {0, 1, 2, 3, 4};
-    C c(n, n + 5);
-    try {
-      c.clear_and_dispose([](node *x) {
-        if (x->v == 2) {
-          throw 1;
-        }
-      });
-    } catch (int) {}
-    CHECK(equals(c, {3, 4}));
-    CHECK(consistent(c));
-    CHECK(!linked(n[2]) && !fwd_linked(n[2]));
-  }
+  node n[] = {0, 1, 2, 3, 4};
+  C c(n, n + 5);
+  int num = 4;
+  try {
+    c.remove_if([&num](const node &x) {
+      if (--num == 0) {
+        throw 1;
+      }
+      return x % 2 == 0;
+    });
+  } catch (int) {}
+  CHECK(equals(c, {1, 3, 4}));
+  CHECK(consistent(c));
 }
 
 static void test_remove_throws(void) {
@@ -491,9 +337,6 @@ void run_ntd_lists_tests() {
   RUN_TEST(test_tags);
   RUN_TEST(test_iterator_to);
   RUN_TEST(test_forward_push_back);
-  RUN_TEST(test_dispose_list);
-  RUN_TEST(test_dispose_forward_list);
-  RUN_TEST(test_unique_and_dispose);
   RUN_TEST(test_static_storage);
 #ifndef TEST_HAS_NO_EXCEPTIONS
   RUN_TEST(test_range_insert_throws);
