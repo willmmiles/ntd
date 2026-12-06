@@ -787,9 +787,11 @@ private:
   NTD_CONSTEXPR20 link *link_after(link *p, T &t) noexcept {
     link *n = cast::to_link(t);
     NTD_ASSERT(n->next_ == n);
-    n->next_ = p->next_;
+    link *next = p->next_;
+    n->next_ = next;
     p->next_ = n;
-    if (tail_ == p) {
+    // p was last if nothing followed it; testing that needs no load of tail_.
+    if (next == nullptr) {
       tail_ = n;
     }
     return n;
@@ -802,7 +804,7 @@ private:
     NTD_ASSERT(n != nullptr);
     link *next = n->next_;
     p->next_ = next;
-    if (tail_ == n) {
+    if (next == nullptr) {
       tail_ = p;
     }
     n->next_ = n;
