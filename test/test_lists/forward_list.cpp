@@ -92,7 +92,7 @@ static void test_forward_list_from_range(void) {
 
 // forwardlist.cons/deduct.pass
 
-#if __cpp_deduction_guides >= 201703L
+#if defined(__cpp_deduction_guides)
 static_assert(std::is_same<decltype(ntd::intrusive_forward_list(std::declval<T *>(), std::declval<T *>())), C>::value, "");
 static_assert(std::is_same<decltype(ntd::intrusive_forward_list(ntd::from_range, std::declval<T (&)[2]>())), C>::value, "");
 #endif

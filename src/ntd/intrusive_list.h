@@ -1271,7 +1271,7 @@ private:
   size_type size_;
 };
 
-#if __cpp_deduction_guides >= 201703L
+#if defined(__cpp_deduction_guides)
 template<class It>
 intrusive_forward_list(It, It) -> intrusive_forward_list<typename detail::range_element<typename std::iterator_traits<It>::value_type>::type>;
 template<class It> intrusive_list(It, It) -> intrusive_list<typename detail::range_element<typename std::iterator_traits<It>::value_type>::type>;

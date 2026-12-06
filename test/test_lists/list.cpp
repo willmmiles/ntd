@@ -126,7 +126,7 @@ static void test_list_from_range(void) {
   CONSTEXPR_TEST(l_from_range);
 }
 
-#if __cpp_deduction_guides >= 201703L
+#if defined(__cpp_deduction_guides)
 static_assert(std::is_same<decltype(ntd::intrusive_list(std::declval<T *>(), std::declval<T *>())), C>::value, "");
 static_assert(std::is_same<decltype(ntd::intrusive_list(ntd::from_range, std::declval<T (&)[2]>())), C>::value, "");
 #endif
