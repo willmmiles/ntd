@@ -66,3 +66,4 @@ The version appears in all four files. A release updates them together.
 - Run `pre-commit install` after cloning. CI runs the same hooks: clang-format 18.1.3 and codespell. codespell reports misspellings without fixing them, and it rejects British spellings.
 - Make one change per commit, split by problem rather than by size, so `git bisect` can isolate a regression. The subject says what the commit does. The body says only what the diff cannot, and a commit whose subject says it all has no body.
 - Keep comments terse and in the style of the surrounding code.
+- Put what you learn where the next person will meet it, not in a log: a lesson about some code in a comment at that code, a fact about a platform beside that platform's configuration, a rule for all code among the design rules above, and the story of how you found it in the commit message. Documents describe how things are now; none keeps a history of findings, because nobody remembers to update one.

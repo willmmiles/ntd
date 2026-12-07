@@ -63,6 +63,8 @@ TOOLCHAINS = {
 # platform gives them, so a later -std overrides an earlier one as it does there.
 ESP = '-fno-rtti -fexceptions -fuse-cxa-atexit -std=gnu++2a -Os -ffunction-sections -fdata-sections -freorder-blocks -fstack-protector -fstrict-volatile-bitfields -fno-jump-tables -fno-tree-switch-conversion'
 XTENSA = '-mlongcalls -fno-builtin-memcpy -fno-builtin-memset -fno-builtin-bzero -mdisable-hardware-atomics'
+# The PSRAM workaround puts a memw between a store and any later load, so code that loads before
+# it stores is smaller and faster on the classic ESP32.
 ESP32 = XTENSA + ' -mfix-esp32-psram-cache-issue -mfix-esp32-psram-cache-strategy=memw'
 RV32IMC = '-march=rv32imc_zicsr_zifencei -mtune=esp-base'
 RV32IMAC = '-march=rv32imac_zicsr_zifencei_zaamo_zalrsc'

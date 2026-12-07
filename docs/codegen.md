@@ -51,11 +51,3 @@ The tool compiles the file once per operation with `-DCG_SEL_<name>=1`, so only 
 1. **Find the platform's flags.** Describe a board for it in a `platformio.ini`; a scratch copy passed with `-c` will do if you don't mean to keep it. Then run `pio test -c scratch.ini -e ENV -f test_lists --without-uploading --without-testing -vvv`, and take the compile line of a test `.cpp`. Keep the flags that affect code generation (`-O`, `-m`, `-f`, `-std`) in their order, since a later `-std` overrides an earlier one, and drop debug and diagnostic flags.
 2. **Pin its compiler** in `TOOLCHAINS`: an archive's URL with its SHA-256, or `pio:owner/name@version` for a PlatformIO registry package, which the registry serves only to `pio`. Don't point at `~/.platformio/packages`: arduino-esp32's major versions, and arduino-pico's ARM and RISC-V builds, install different compilers under one package name and overwrite each other. pioarduino's registry zips hold only a `tools.json` pointing at Espressif's crosstool-NG archives; pin the archive and checksum it names.
 3. **Add the target** to `TARGETS`, with its toolchain, compiler driver, flags and a description.
-
-## What the tool has shown so far
-
-These came out of the first round of measurements, and apply to code beyond ntd:
-
-- arduino-esp32 3.x and 4.x build the classic ESP32 with `-mfix-esp32-psram-cache-issue`, which puts a `memw` between a store and any later load. In hot paths, do your loads before your stores.
-- At `-Os`, GCC 10, for the ESP8266, does not inline `~unique_ptr`. To destroy an owned object, call its deleter, rather than building a `std::unique_ptr` only to let it go.
-- A list's emptiness tested by its links, not its count, lets a loop that tests `empty()` and takes `front()` load once.
