@@ -1,0 +1,23 @@
+menu "ntd"
+
+    choice NTD_CHECKS_LEVEL
+        prompt "Precondition checks"
+        default NTD_CHECKS_OFF
+        help
+            Which of ntd's preconditions are checked.  Checks cost code at every use.
+
+        config NTD_CHECKS_OFF
+            bool "None"
+        config NTD_CHECKS_TRAP
+            bool "Trap at a failed check, without a message"
+        config NTD_CHECKS_REPORT
+            bool "Report the failed check, file, line and function"
+    endchoice
+
+    config NTD_CHECKS
+        int
+        default 0 if NTD_CHECKS_OFF
+        default 1 if NTD_CHECKS_TRAP
+        default 2 if NTD_CHECKS_REPORT
+
+endmenu

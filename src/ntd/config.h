@@ -9,14 +9,23 @@
 // The versioned inline namespace.  It carries the version and nothing else.
 #define NTD_ABI_NAMESPACE v0_1_0
 
-// Checks a precondition, such as that an expected holds a value before it is dereferenced.  It
-// must expand to an expression of type void that is a constant expression when `cond` holds,
-// because constexpr functions use it, and C++11 ones with the comma operator.  The default
-// follows NDEBUG and reports through the C library's assert handler; assert() itself cannot be
-// used, because newlib's declares a static variable.
+// Which preconditions are checked, such as that an expected holds a value before it is
+// dereferenced: 0 checks none; 1 traps at a failed check, without a message; 2 reports the check,
+// file, line and function through the C library's assert handler.  Checks cost code at every use,
+// so they follow this alone, not NDEBUG, and are off unless the build turns them on.
+#ifndef NTD_CHECKS
+#define NTD_CHECKS 0
+#endif
+
+// Checks a precondition, as NTD_CHECKS chooses.  It must expand to an expression of type void
+// that is a constant expression when `cond` holds, because constexpr functions use it, and C++11
+// ones with the comma operator.  assert() itself cannot be used, because newlib's declares a
+// static variable.
 #ifndef NTD_ASSERT
-#ifdef NDEBUG
+#if NTD_CHECKS == 0
 #define NTD_ASSERT(cond) static_cast<void>(0)
+#elif NTD_CHECKS == 1
+#define NTD_ASSERT(cond) ((cond) ? static_cast<void>(0) : __builtin_trap())
 #else
 #include <cassert>
 #include <cstdlib>
