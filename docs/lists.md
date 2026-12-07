@@ -32,8 +32,8 @@ The link pointer is the type a list takes elements as and hands them back as, an
 - **An element has at most one owning hook**, so no two lists own it. A list whose element inherits two owning hooks fails to compile.
 - **`is_linked()` is O(1)** and needs no flag. An element with several hooks names the one it asks, as in `static_cast<ntd::list_hook<by_age> &>(p).is_linked()`. The current implementation makes an unlinked hook point to itself; that is not part of the contract.
 - **Copying or moving an element does not copy or move its links.** A hook's copy and move constructors make an unlinked hook. Its copy and move assignments leave the target's links untouched, so assigning to a listed element keeps it listed.
-- **An element must be unlinked before it is destroyed.** The hook's destructor checks this with `NTD_ASSERT`. An owning list unlinks an element before destroying it, so the element's other lists must have unlinked it already. A list declared before its elements is destroyed after them, so the check fails; this includes a global list holding globals from another translation unit at exit.
-- **Linking an element that is already linked is a precondition violation**, checked with `NTD_ASSERT`. A non-owning list links only non-const lvalues; an owning list takes only `std::unique_ptr<T, D>` rvalues.
+- **An element must be unlinked before it is destroyed.** The hook's destructor checks this with `NTD_ASSERT` when `NTD_CHECKS` turns checks on. An owning list unlinks an element before destroying it, so the element's other lists must have unlinked it already. A list declared before its elements is destroyed after them, which breaks this rule; this includes a global list holding globals from another translation unit at exit.
+- **Linking an element that is already linked is a precondition violation**, checked with `NTD_ASSERT` when checks are on. A non-owning list links only non-const lvalues; an owning list takes only `std::unique_ptr<T, D>` rvalues.
 - **The links are private**, so their names in the element's scope cannot be used by mistake.
 
 ## The lists
