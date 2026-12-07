@@ -17,6 +17,8 @@ taken from a verbose pio build.
     tools/codegen/codegen.py --json new.json --compare old.json
     tools/codegen/codegen.py --ref 98cfc35       # adds ntd as of that revision
     tools/codegen/codegen.py --asm out/          # keeps each object's disassembly
+
+docs/codegen.md explains the results, and how to add cases and targets.
 """
 
 import argparse

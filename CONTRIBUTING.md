@@ -44,7 +44,7 @@ The host runs are the main development loop, because building and flashing a boa
 
 ## Code size
 
-`tools/codegen/codegen.py` compiles each operation of a container alone, for each target, with that platform's own compiler and flags, and reports its code size beside a hand-written equivalent from `tools/codegen/cases/`. ntd aims to match or beat the hand-written code on every target. A change that may affect generated code is measured before and after, with `--json` and `--compare`.
+`tools/codegen/codegen.py` compiles each operation of a container alone, for each target, with that platform's own compiler and flags, and reports its code size beside a hand-written equivalent from `tools/codegen/cases/`. ntd aims to match or beat the hand-written code on every target. A change that may affect generated code is measured before and after, with `--json` and `--compare`. [docs/codegen.md](docs/codegen.md) explains the results and how to add cases and targets.
 
 ## Packaging
 
