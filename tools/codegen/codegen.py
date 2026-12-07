@@ -80,7 +80,6 @@ TARGETS = {
   'rp2040': ('arm-pico-16.1', 'arm-none-eabi-g++', PICO + ' -march=armv6-m -mcpu=cortex-m0plus -mthumb', 'RP2040 (Cortex-M0+), arduino-pico'),
   'rp2350': ('arm-pico-16.1', 'arm-none-eabi-g++', PICO + ' -mcpu=cortex-m33 -mthumb -march=armv8-m.main+fp+dsp -mfloat-abi=softfp -mcmse', 'RP2350 (Cortex-M33), arduino-pico'),
   'rp2350-rv': ('riscv-pico-16.1', 'riscv32-unknown-elf-g++', PICO + ' -march=rv32imac_zicsr_zifencei_zba_zbb_zbs_zbkb -mabi=ilp32', 'RP2350 (Hazard3), arduino-pico'),
-  # STM32duino defines NDEBUG, so ntd+assert is not what its users get.
   'stm32f4': ('arm-12.3', 'arm-none-eabi-g++', '-std=gnu++17 -fno-threadsafe-statics -fno-rtti -fno-exceptions -fno-use-cxa-atexit -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -Os -ffunction-sections -fdata-sections', 'STM32F4 (Cortex-M4F), STM32duino'),
   'host': ('host', 'g++', '-O2 -std=gnu++17', 'x86-64 host'),
 }
@@ -199,19 +198,20 @@ def run(args):
       sys.exit(f'unknown target {t}; known: {" ".join(TARGETS)}')
   for chain in sorted({TARGETS[t][0] for t in targets}):
     fetch(chain)
-  # Each ntd case runs as ntd (NDEBUG), ntd+assert, and ntd@rev; each baseline once.
+  # Each ntd case runs at each NTD_CHECKS level, and as ntd@rev; each baseline once.
   variants = []
   for group, impl, f, ops in cases(args.group):
     if impl == 'ntd':
-      variants.append((group, 'ntd', f, ops, os.path.join(ROOT, 'src'), ['-DNDEBUG']))
-      variants.append((group, 'ntd+assert', f, ops, os.path.join(ROOT, 'src'), []))
+      variants.append((group, 'ntd', f, ops, os.path.join(ROOT, 'src'), []))
+      variants.append((group, 'ntd+trap', f, ops, os.path.join(ROOT, 'src'), ['-DNTD_CHECKS=1']))
+      variants.append((group, 'ntd+report', f, ops, os.path.join(ROOT, 'src'), ['-DNTD_CHECKS=2']))
       for v in args.variant:
         label, _, flags = v.partition('=')
         variants.append((group, f'ntd+{label}', f, ops, os.path.join(ROOT, 'src'), [flags]))
       for rev in args.ref:
-        variants.append((group, f'ntd@{rev}', f, ops, snapshot(rev), ['-DNDEBUG']))
+        variants.append((group, f'ntd@{rev}', f, ops, snapshot(rev), []))
     else:
-      variants.append((group, impl, f, ops, os.path.join(ROOT, 'src'), ['-DNDEBUG']))
+      variants.append((group, impl, f, ops, os.path.join(ROOT, 'src'), []))
   jobs = {}
   with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
     for t in targets:
